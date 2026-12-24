@@ -1,15 +1,24 @@
 # LOFA Students Association Election Management System
 
+## Project structure
+
+```text
+frontend/   React + Vite user interface
+backend/    Node.js + Express + PostgreSQL API
+render.yaml Render deployment blueprint
+vercel.json Vercel deployment configuration
+```
+
 ## Local setup
 
 1. Install dependencies:
    ```bash
    npm install
-   npm --prefix client install
+   npm --prefix backend install
+   npm --prefix frontend install
    ```
 2. Start PostgreSQL or leave `DATABASE_URL` unset to use development memory mode.
-3. Start backend: `npm run dev`
-4. Start frontend: `npm --prefix client run dev`
+3. Start both apps: `npm run dev`
 5. Open `http://localhost:5173`
 
 Development administrator login:
@@ -21,8 +30,8 @@ Change this password in production.
 ## Render
 
 Use the repository root and deploy `render.yaml`.
-- Render runs `npm install && npm run build`
-- Render starts `npm start`
+- Render installs dependencies in `frontend/` and `backend/`
+- Render starts `npm --prefix backend start`
 - `DATABASE_URL`, PostgreSQL, SSL and `JWT_SECRET` are configured from the blueprint
 - Set `NODE_ENV=production`
 
@@ -30,7 +39,7 @@ Use the repository root and deploy `render.yaml`.
 
 The React build settings are:
 - Framework preset: Vite
-- Root directory: `client`
+- Root directory: `frontend`
 - Build command: `npm run build`
 - Output directory: `dist`
 - Install command: `npm install`

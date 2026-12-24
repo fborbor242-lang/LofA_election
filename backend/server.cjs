@@ -262,7 +262,7 @@ app.get('/api/audit', auth(), (_req, res) => res.json(state.audit));
 app.get('/api/reports/:type', auth(), (req, res) => res.json({ type: req.params.type, generatedAt: now(), election: state.elections[0], totalMembers: state.members.length, totalCandidates: state.candidates.length }));
 
 app.use('/api', (_req, res) => res.status(404).json({ error: 'API endpoint not found' }));
-const dist = path.join(__dirname, 'client', 'dist');
+const dist = path.join(__dirname, '..', 'frontend', 'dist');
 app.use(express.static(dist));
 app.get('/{*splat}', (_req, res) => res.sendFile(path.join(dist, 'index.html')));
 
