@@ -2,7 +2,7 @@ services:
   - type: web
     name: lofa-election-api
     runtime: node
-    buildCommand: cd frontend && npm install --no-audit --no-fund && npm run build && cd ../backend && npm install --omit=dev --no-audit --no-fund
+    buildCommand: cd frontend && npm install --include=dev --no-audit --no-fund && npm run build && cd ../backend && npm install --omit=dev --no-audit --no-fund
     startCommand: cd backend && npm start
     healthCheckPath: /api/health
     envVars:
