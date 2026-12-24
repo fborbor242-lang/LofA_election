@@ -213,7 +213,20 @@ export default function App() {
     }
   };
   const [user,setUser]=useState(getStoredUser);
-  const [page,setPage]=useState('Dashboard'),[mobile,setMobile]=useState(false);
+  const [page,setPage]=useState(() => localStorage.getItem('lofa-page') || 'Dashboard');
+  const [mobile,setMobile]=useState(false);
+  useEffect(() => {
+    localStorage.setItem('lofa-page', page);
+  }, [page]);
+  useEffect(() => {
+    const syncSession = () => setUser(getStoredUser());
+    window.addEventListener('storage', syncSession);
+    window.addEventListener('pageshow', syncSession);
+    return () => {
+      window.removeEventListener('storage', syncSession);
+      window.removeEventListener('pageshow', syncSession);
+    };
+  }, []);
   const logout=()=>{
     localStorage.removeItem('lofa-token');
     localStorage.removeItem('lofa-user');
