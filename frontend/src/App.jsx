@@ -196,7 +196,7 @@ function Members() {
           <button title="Edit member" onClick={()=>editMember(r)}>Edit</button>
           {r.status==='Deactivated'
             ? <button title="Reactivate member" onClick={()=>updateStatus(r,'Approved')}>Reactivate</button>
-            : <button title="Deactivate member" onClick={()=>{if(window.confirm(`Deactivate ${safeText(r.name)}?`))updateStatus(r,'Deactivated');}}>Deactivate</button>}
+            : <button className="deactivate-button" title="Deactivate member" onClick={()=>{if(window.confirm(`Deactivate ${safeText(r.name)}?`))updateStatus(r,'Deactivated');}}>Deactivate</button>}
         </div>
       }))} />
     </section>
