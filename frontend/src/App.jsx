@@ -204,7 +204,10 @@ function GenericPage({ name }) {
 export default function App() {
   const getStoredUser = () => {
     try {
-      return JSON.parse(localStorage.getItem('lofa-user') || sessionStorage.getItem('lofa-user') || 'null');
+      const stored = localStorage.getItem('lofa-user') || sessionStorage.getItem('lofa-user');
+      const token = localStorage.getItem('lofa-token') || sessionStorage.getItem('lofa-token');
+      if (!stored || !token) return null;
+      return JSON.parse(stored);
     } catch {
       return null;
     }
