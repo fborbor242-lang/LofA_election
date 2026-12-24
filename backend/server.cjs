@@ -112,7 +112,15 @@ app.post('/api/auth/login', async (req, res) => {
   const user = state.users.find(u => u.email.toLowerCase() === String(email || '').toLowerCase());
   if (!user || !await bcrypt.compare(password || '', user.password)) return res.status(401).json({ error: 'Invalid email or password' });
   const token = jwt.sign({ id: user.id, name: user.name, email: user.email, role: user.role }, JWT_SECRET, { expiresIn: '8h' });
+  res.cookie('lofa_session', token, { httpOnly: true, sameSite: 'lax', secure: process.env.NODE_ENV === 'production', maxAge: 8 * 60 * 60 * 1000 });
   res.json({ token, user: { id: user.id, name: user.name, email: user.email, role: user.role } });
+});
+app.get('/api/auth/me', auth(), (req, res) => {
+  res.json({ user: req.user });
+});
+app.post('/api/auth/logout', auth(), (req, res) => {
+  res.clearCookie('lofa_session');
+  res.json({ success: true });
 });
 
 app.get('/api/dashboard', auth(), (_req, res) => {

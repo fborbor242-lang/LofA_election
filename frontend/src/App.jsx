@@ -24,6 +24,7 @@ function api(path, options = {}) {
     try {
       const r = await fetch(`${API}${path}`, {
         ...options,
+        credentials: 'include',
         signal: controller.signal,
         headers: { 'Content-Type': 'application/json', ...(token ? { Authorization: `Bearer ${token}` } : {}), ...options.headers },
       });
@@ -210,6 +211,19 @@ export default function App() {
   };
   const [user,setUser]=useState(getStoredUser);
   const [page,setPage]=useState('Dashboard'),[mobile,setMobile]=useState(false);
+  useEffect(() => {
+    const token = localStorage.getItem('lofa-token') || sessionStorage.getItem('lofa-token');
+    if (!token || !user) return;
+    api('/api/auth/me').then(data => setUser(data.user)).catch(error => {
+      if (/authentication|required|invalid|expired|401/i.test(error.message)) {
+        localStorage.removeItem('lofa-token');
+        localStorage.removeItem('lofa-user');
+        sessionStorage.removeItem('lofa-token');
+        sessionStorage.removeItem('lofa-user');
+        setUser(null);
+      }
+    });
+  }, []);
   const logout=()=>{
     localStorage.removeItem('lofa-token');
     localStorage.removeItem('lofa-user');
