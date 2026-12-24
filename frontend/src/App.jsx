@@ -376,6 +376,7 @@ class PageErrorBoundary extends Component {
 
 function PublicBrand() {
   const path=window.location.pathname;
+  const [menuOpen,setMenuOpen]=useState(false);
   const links=[
     ['/', 'Home'],
     ['/public/about','About the Election'],
@@ -387,7 +388,15 @@ function PublicBrand() {
     ['/public/contact','Contact'],
   ];
   const isActive=(href)=>href==='/'?path==='/' || path==='':path.startsWith(href);
-  return <header className="public-nav"><a className="public-brand" href="/"><div className="crest">LSA</div><div><strong>LOFA STUDENTS ASSOCIATION</strong><span>ONLINE ELECTION MANAGEMENT SYSTEM</span></div></a><nav>{links.map(([href,label])=><a key={href} href={href} className={isActive(href)?'active':''}>{label}</a>)}<a href="/login" className={`public-login ${path.startsWith('/login')?'active':''}`}>Login</a></nav></header>;
+  return <header className="public-nav">
+    <a className="public-brand" href="/"><div className="crest">LSA</div><div><strong>LOFA STUDENTS ASSOCIATION</strong><span>ONLINE ELECTION MANAGEMENT SYSTEM</span></div></a>
+    <button className="public-menu-button" type="button" aria-label={menuOpen?'Close navigation menu':'Open navigation menu'} aria-expanded={menuOpen} onClick={()=>setMenuOpen(open=>!open)}>{menuOpen?<X/>:<Menu/>}</button>
+    {menuOpen&&<button className="public-menu-overlay" type="button" aria-label="Close navigation menu" onClick={()=>setMenuOpen(false)} />}
+    <nav className={menuOpen?'public-nav-open':''}>
+      {links.map(([href,label])=><a key={href} href={href} className={isActive(href)?'active':''} onClick={()=>setMenuOpen(false)}>{label}</a>)}
+      <a href="/login" className={`public-login ${path.startsWith('/login')?'active':''}`} onClick={()=>setMenuOpen(false)}>Login</a>
+    </nav>
+  </header>;
 }
 
 function PublicFooter() {

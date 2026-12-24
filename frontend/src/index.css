@@ -13,3 +13,62 @@
 .row-actions button.approve-button{background:#16a34a;border-color:#16a34a;color:white}.row-actions button.approve-button:hover{background:#15803d;border-color:#15803d}.row-actions button.reject-button{background:#dc2626;border-color:#dc2626;color:white}.row-actions button.reject-button:hover{background:#b91c1c;border-color:#b91c1c}.badge.correction-required{background:#fff1df;color:#b85c00}
 .candidate-action-select{height:34px;min-width:150px;border:1px solid var(--border);border-radius:5px;background:white;color:var(--header);padding:0 8px;font-size:12px;font-weight:600}.badge.rejected{background:#feecec;color:#dc2626}.badge.disqualified{background:#fee2e2;color:#991b1b}
 .candidate-document-actions{display:flex;flex-wrap:wrap;gap:6px}.document-view-button{height:34px;border:1px solid var(--blue);border-radius:5px;background:white;color:var(--blue);padding:0 10px;font-size:12px;font-weight:700}.document-view-button:hover,.document-view-button:focus-visible{background:var(--blue);color:white}.candidate-action-select{background:var(--blue);border-color:var(--blue);color:white;cursor:pointer}.candidate-action-select:hover,.candidate-action-select:focus-visible{background:#0648c6;border-color:#0648c6}.candidate-action-select option{background:white;color:var(--text)}
+.public-menu-button,.public-menu-overlay{display:none}
+@media(max-width:800px){
+  .public-nav{position:sticky;top:0;z-index:40;height:68px;padding:10px 14px}
+  .public-brand .crest{width:40px;height:40px;flex:none}
+  .public-brand strong{font-size:11px}
+  .public-brand span{display:none}
+  .public-menu-button{display:grid;place-items:center;width:42px;height:42px;border:1px solid var(--border);border-radius:7px;background:white;color:var(--header)}
+  .public-menu-button svg{width:22px;height:22px}
+  .public-menu-overlay{display:block;position:fixed;z-index:41;inset:68px 0 0;border:0;background:rgba(6,36,91,.35)}
+  .public-nav nav{display:none}
+  .public-nav nav.public-nav-open{display:flex;position:absolute;z-index:42;top:68px;left:0;right:0;max-height:calc(100vh - 68px);overflow-y:auto;background:white;border-bottom:1px solid var(--border);box-shadow:0 12px 24px rgba(16,34,74,.14);padding:10px 14px 16px;flex-direction:column;align-items:stretch;gap:4px}
+  .public-nav nav.public-nav-open a{display:flex;align-items:center;min-height:44px;padding:0 12px;border-radius:6px;color:var(--text)}
+  .public-nav nav.public-nav-open a.active:not(.public-login){background:#eaf2ff;color:var(--blue)}
+  .public-nav nav.public-nav-open a.active:not(.public-login)::after{display:none}
+  .public-nav nav.public-nav-open a.public-login{justify-content:center;margin-top:6px;background:var(--blue);color:white}
+  .public-home{min-height:calc(100vh - 68px)}
+  .public-page{padding:14px}
+  .public-page .page-header{width:100%;margin-bottom:12px}
+  .public-hero{min-height:auto;padding:38px 18px;grid-template-columns:1fr;gap:22px}
+  .public-hero h1{font-size:24px;line-height:1.15}
+  .public-hero h2{font-size:16px;line-height:1.35}
+  .public-actions{display:grid;grid-template-columns:1fr;margin-top:18px}
+  .public-actions a{width:100%;justify-content:center;text-align:center}
+  .public-election-card{padding:18px}
+  .public-feature-grid{margin:14px 0;padding:0 14px;grid-template-columns:1fr;gap:10px}
+  .public-feature-grid article{padding:16px}
+  .public-preview{padding:14px}
+  .public-candidate-grid{grid-template-columns:1fr}
+  .public-candidate{padding:16px}
+  .public-footer{padding:18px 14px;gap:8px}
+  .form-grid{grid-template-columns:1fr}
+  .form-grid label,.form-grid .span-2{grid-column:span 1}
+  .status-form{flex-direction:column}
+  .status-form input{width:100%}
+  .status-form button{width:100%}
+  .table-wrap{max-width:calc(100vw - 28px)}
+  .login-page.public-login-page{min-height:calc(100vh - 68px);padding:14px}
+  .login-card{padding:20px 16px}
+  .member-shell{margin:14px auto;padding:0 14px;grid-template-columns:1fr}
+  .member-sidebar{display:flex}
+  .member-content .stat-grid{grid-template-columns:1fr 1fr}
+  .member-content .candidate-grid{grid-template-columns:1fr}
+  .summary-strip{grid-template-columns:1fr}
+  .summary-strip div{border-right:0;border-bottom:1px solid #edf1f7}
+  .result-info>div:first-child{flex-wrap:wrap}
+  .result-info strong{width:100%;margin-left:0}
+  .report-actions{display:none}
+}
+@media(max-width:480px){
+  .public-brand strong{max-width:220px;font-size:10px}
+  .public-page .page-header h1{font-size:15px}
+  .public-page .page-header p{font-size:11px}
+  .member-content .stat-grid{grid-template-columns:1fr}
+  .public-candidate-grid{grid-template-columns:1fr}
+  .public-election-card h3{font-size:16px}
+  .modal{max-height:94vh}
+  .form-actions{flex-direction:column-reverse}
+  .form-actions button{width:100%}
+}
