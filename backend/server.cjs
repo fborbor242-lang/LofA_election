@@ -502,8 +502,9 @@ app.put('/api/members/:id', auth(['admin', 'superadmin']), (req, res) => {
 app.get('/api/candidates', auth(['admin', 'superadmin', 'committee']), (_req, res) => res.json(state.candidates));
 app.post('/api/candidates', auth(['admin', 'superadmin', 'member', 'candidate']), candidateUpload.array('documents', 5), (req, res) => {
   const body = { ...req.body, positionId: Number(req.body.positionId), declaration: req.body.declaration === 'true' || req.body.declaration === true };
+  const isAdminSubmission = ['admin', 'superadmin'].includes(req.user.role);
   const candidateSchedule = state.schedules.candidate;
-  if (candidateSchedule.openDate && candidateSchedule.closeDate) {
+  if (!isAdminSubmission && candidateSchedule.openDate && candidateSchedule.closeDate) {
     const open = new Date(`${candidateSchedule.openDate}T${candidateSchedule.openTime || '00:00'}:00`);
     const close = new Date(`${candidateSchedule.closeDate}T${candidateSchedule.closeTime || '23:59'}:00`);
     if (Date.now() < open.getTime()) return res.status(409).json({ error: 'Candidate registration is not open yet.' });
@@ -516,12 +517,23 @@ app.post('/api/candidates', auth(['admin', 'superadmin', 'member', 'candidate'])
   if (!position) return res.status(400).json({ error: 'Invalid position' });
   if (!body.declaration) return res.status(400).json({ error: 'Candidate declaration is required' });
   if (state.candidates.some(c => String(c.membershipId || '').toLowerCase() === String(member.membershipId || '').toLowerCase() && c.positionId === position.id)) return res.status(409).json({ error: 'Member already nominated for this position' });
-  const candidate = { id: state.candidates.length + 1, ...body, name: body.name || member.name, position: position.name, positionId: position.id, status: 'Pending', documents };
+  const candidate = {
+    id: state.candidates.length + 1,
+    ...body,
+    name: body.name || member.name,
+    position: position.name,
+    positionId: position.id,
+    status: isAdminSubmission ? 'Approved' : 'Pending',
+    source: isAdminSubmission ? 'administrator' : 'member',
+    documents,
+  };
   state.candidates.push(candidate);
   audit(`Candidate nomination submitted: ${candidate.name}`, req.user.name);
   persistState();
-  state.notifications.unshift({ id: state.notifications.length + 1, role: 'admin', title: 'New candidate application', message: `${candidate.name} applied for ${position.name}.`, read: false, time: now() });
-  io.emit('notification', { role: 'admin', title: 'New candidate application', message: `${candidate.name} applied for ${position.name}.` });
+  if (!isAdminSubmission) {
+    state.notifications.unshift({ id: state.notifications.length + 1, role: 'admin', title: 'New candidate application', message: `${candidate.name} applied for ${position.name}.`, read: false, time: now() });
+    io.emit('notification', { role: 'admin', title: 'New candidate application', message: `${candidate.name} applied for ${position.name}.` });
+  }
   res.status(201).json(candidate);
 });
 app.put('/api/candidates/:id', auth(['admin', 'superadmin']), (req, res) => {
