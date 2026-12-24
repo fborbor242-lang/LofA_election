@@ -251,21 +251,19 @@ function Candidates() {
     api(`/api/candidates/${row.id}`,{method:'PUT',body:JSON.stringify({status:action})})
       .then(load).catch(err=>alert(err.message));
   };
-  const downloadDocument=async document=>{
+  const viewDocument=async document=>{
     const token=localStorage.getItem('lofa-token')||sessionStorage.getItem('lofa-token');
     const response=await fetch(`${API}${document.url}`,{headers:token?{Authorization:`Bearer ${token}`}:{},credentials:'include'});
     if(!response.ok) throw new Error('Could not download supporting document');
     const blob=await response.blob();
     const objectUrl=URL.createObjectURL(blob);
-    const link=window.document.createElement('a');
-    link.href=objectUrl;
-    link.download=document.name||'candidate-document';
-    link.click();
-    URL.revokeObjectURL(objectUrl);
+    const opened=window.open(objectUrl,'_blank','noopener,noreferrer');
+    if(!opened) window.location.assign(objectUrl);
+    window.setTimeout(()=>URL.revokeObjectURL(objectUrl),60000);
   };
   return <>
     <PageHeader title="Candidate Registration" subtitle="Nominate and approve candidates" action={<button className="primary" onClick={()=>setOpen(true)}><Plus/> Add Candidate</button>} />
-    <section className="panel"><DataTable columns={['name','membershipId','position','status','documents','actions']} rows={rows.map(r=>({...r,status:<span className={`badge ${statusClass(r.status)}`}>{safeText(r.status)}</span>,documents:Array.isArray(r.documents)&&r.documents.length?<span>{r.documents.map((d,i)=><button className="document-link" key={d.url||i} onClick={()=>downloadDocument(d).catch(err=>alert(err.message))}>{safeText(d.name)}{i<r.documents.length-1?', ':''}</button>)}</span>:'—',actions:<select className="candidate-action-select" value="" onChange={e=>setCandidateAction(r,e.target.value)}><option value="">Actions</option><option value="Approved">Approve</option><option value="Rejected">Reject</option><option value="Correction Required">Request Correction</option><option value="Disqualified">Disqualify</option></select>}))} /></section>
+    <section className="panel"><DataTable columns={['name','membershipId','position','status','documents','actions']} rows={rows.map(r=>({...r,status:<span className={`badge ${statusClass(r.status)}`}>{safeText(r.status)}</span>,documents:Array.isArray(r.documents)&&r.documents.length?<div className="candidate-document-actions">{r.documents.map((d,i)=><button className="document-view-button" key={d.url||i} onClick={()=>viewDocument(d).catch(err=>alert(err.message))}>View Document</button>)}</div>:'—',actions:<select className="candidate-action-select" value="" onChange={e=>setCandidateAction(r,e.target.value)}><option value="">Actions</option><option value="Approved">Approve</option><option value="Rejected">Reject</option><option value="Correction Required">Request Correction</option><option value="Disqualified">Disqualify</option></select>}))} /></section>
     {open&&<Modal title="Candidate Nomination" onClose={()=>setOpen(false)}><form className="form-grid" onSubmit={submit}>
       <label>Candidate full name<input value={form.name} onChange={e=>setForm({...form,name:e.target.value})} required/></label>
       <label>Membership ID<input value={form.membershipId} onChange={e=>setForm({...form,membershipId:e.target.value})} required/></label>
