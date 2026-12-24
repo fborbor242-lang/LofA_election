@@ -32,6 +32,17 @@ const candidateUpload = multer({
     cb(allowed.includes(path.extname(file.originalname).toLowerCase()) ? null : new Error('Only PDF, JPG and PNG documents are allowed'), allowed.includes(path.extname(file.originalname).toLowerCase()));
   }
 });
+const passportUpload = multer({
+  storage: multer.diskStorage({
+    destination: uploadDir,
+    filename: (_req, file, cb) => cb(null, `passport-${Date.now()}-${crypto.randomBytes(6).toString('hex')}${path.extname(file.originalname).toLowerCase()}`)
+  }),
+  limits: { fileSize: 3 * 1024 * 1024, files: 1 },
+  fileFilter: (_req, file, cb) => {
+    const allowed = ['.jpg', '.jpeg', '.png'];
+    cb(allowed.includes(path.extname(file.originalname).toLowerCase()) ? null : new Error('Only JPG or PNG photographs are allowed'), true);
+  }
+});
 
 app.use(helmet({ contentSecurityPolicy: false }));
 app.use(cors({ origin: process.env.CLIENT_ORIGIN || true, credentials: true }));
@@ -47,7 +58,9 @@ app.get('/api/uploads/:filename', auth(), (req, res) => {
 const now = () => new Date().toISOString();
 const demoPassword = bcrypt.hashSync('Admin@123', 10);
 const state = {
-  users: [{ id: 1, name: 'Election Administrator', email: 'admin@lofa.org', password: demoPassword, role: 'admin' }],
+  users: [
+    { id: 1, name: 'Election Administrator', email: 'admin@lofa.org', password: demoPassword, role: 'admin' },
+  ],
   members: [
     { id: 1, name: 'Mary G. Kollie', membershipId: 'LSA-2026-001', gender: 'Female', phone: '+231 770 111 222', email: 'mary@example.com', county: 'Lofa', district: 'Zorzor', institution: 'University of Liberia', course: 'Political Science', year: '4th', status: 'Approved', registrationDate: '2026-11-10' },
     { id: 2, name: 'Joseph K. Mulbah', membershipId: 'LSA-2026-002', gender: 'Male', phone: '+231 775 333 444', email: 'joseph@example.com', county: 'Lofa', district: 'Voinjama', institution: 'Cuttington University', course: 'Public Administration', year: '3rd', status: 'Approved', registrationDate: '2026-11-12' },
@@ -68,7 +81,25 @@ const state = {
   notifications: [
     { id: 1, role: 'admin', title: 'Candidate application review', message: 'Review pending candidate nominations.', read: false, time: now() },
   ],
+  schedules: {
+    registration: { openDate: '', openTime: '', closeDate: '', closeTime: '', timezone: 'Africa/Monrovia', status: 'Draft' },
+    candidate: { openDate: '', openTime: '', closeDate: '', closeTime: '', timezone: 'Africa/Monrovia', status: 'Locked' },
+    election: { name: '2026 Lofa Students Association Election', description: '', openDate: '2026-12-20', openTime: '08:00', closeDate: '2026-12-30', closeTime: '18:00', timezone: 'Africa/Monrovia', positionIds: [1,2,3], candidateIds: [1,2], eligibleMemberIds: [1,2], status: 'Draft', finalized: false },
+  },
 };
+
+for (const member of state.members) {
+  state.users.push({
+    id: state.users.length + 1,
+    name: member.name,
+    email: member.email,
+    membershipId: member.membershipId,
+    password: bcrypt.hashSync('Member@123', 10),
+    role: 'member',
+    memberId: member.id,
+    activated: true,
+  });
+}
 
 async function initPostgres() {
   if (!pool) return;
@@ -106,6 +137,23 @@ async function initPostgres() {
       id SERIAL PRIMARY KEY, actor TEXT, action TEXT NOT NULL, details JSONB,
       previous_hash TEXT, hash TEXT NOT NULL, created_at TIMESTAMPTZ DEFAULT NOW()
     );
+    CREATE TABLE IF NOT EXISTS election_schedules (
+      id SERIAL PRIMARY KEY, stage TEXT UNIQUE NOT NULL,
+      open_date DATE, open_time TIME, close_date DATE, close_time TIME,
+      timezone TEXT DEFAULT 'Africa/Monrovia', status TEXT DEFAULT 'Draft',
+      details JSONB DEFAULT '{}'::jsonb
+    );
+    CREATE TABLE IF NOT EXISTS member_applications (
+      id SERIAL PRIMARY KEY, reference TEXT UNIQUE NOT NULL, name TEXT NOT NULL,
+      email TEXT UNIQUE NOT NULL, status TEXT DEFAULT 'Pending',
+      membership_id TEXT UNIQUE, details JSONB DEFAULT '{}'::jsonb,
+      created_at TIMESTAMPTZ DEFAULT NOW()
+    );
+    CREATE TABLE IF NOT EXISTS notifications (
+      id SERIAL PRIMARY KEY, recipient_id INTEGER, role TEXT,
+      title TEXT NOT NULL, message TEXT NOT NULL, read BOOLEAN DEFAULT false,
+      created_at TIMESTAMPTZ DEFAULT NOW()
+    );
   `);
 }
 
@@ -131,11 +179,111 @@ function audit(action, actor = 'Administrator', type = 'success', details = {}) 
 
 app.get('/api/health', (_req, res) => res.json({ status: 'ok', database: pool ? 'postgresql' : 'development-memory', time: now() }));
 
+app.get('/api/public/candidates', (_req, res) => {
+  const approved = state.candidates.filter(c => c.status === 'Approved');
+  res.json(state.positions.map(position => ({
+    ...position,
+    candidates: approved.filter(candidate => candidate.positionId === position.id),
+  })).filter(position => position.candidates.length));
+});
+
+app.get('/api/public/elections', (_req, res) => {
+  res.json(state.elections.map(election => ({
+    id: election.id,
+    name: election.name,
+    status: election.status,
+    startDate: election.startDate,
+    endDate: election.endDate,
+    published: Boolean(election.published),
+  })));
+});
+
+app.get('/api/public/timetable', (_req, res) => {
+  res.json({ schedules: state.schedules, elections: state.elections.map(e => ({
+    id: e.id,
+    name: e.name,
+    status: e.status,
+    startDate: e.startDate,
+    endDate: e.endDate,
+    certified: e.certified,
+    published: e.published,
+  })) });
+});
+
+app.get('/api/public/final-results/:electionId', (req, res) => {
+  const election = state.elections.find(e => e.id === Number(req.params.electionId));
+  if (!election || !election.published) return res.status(404).json({ error: 'Final results are not published.' });
+  res.json(resultData(election));
+});
+
+app.post('/api/public/member-applications', passportUpload.single('passport'), (req, res) => {
+  const body = req.body || {};
+  const registration = state.schedules.registration;
+  if (registration.openDate && registration.closeDate) {
+    const open = new Date(`${registration.openDate}T${registration.openTime || '00:00'}:00`);
+    const close = new Date(`${registration.closeDate}T${registration.closeTime || '23:59'}:00`);
+    if (Date.now() < open.getTime()) return res.status(409).json({ error: 'Membership registration is not open yet.' });
+    if (Date.now() > close.getTime()) return res.status(409).json({ error: 'Membership registration is closed.' });
+  }
+  if (!body.name || !body.phone || !body.email || !body.gender || !body.county || !body.institution) {
+    return res.status(400).json({ error: 'Please complete all required fields.' });
+  }
+  if (state.members.some(member => String(member.email || '').toLowerCase() === String(body.email).toLowerCase())) {
+    return res.status(409).json({ error: 'An application or membership already exists for this email.' });
+  }
+  const sequence = state.members.length + 1;
+  const reference = `LSA-M-${new Date().getFullYear()}-${String(sequence).padStart(5, '0')}`;
+  const member = {
+    id: sequence,
+    name: body.name,
+    membershipId: '',
+    reference,
+    gender: body.gender,
+    dateOfBirth: body.dateOfBirth || '',
+    phone: body.phone,
+    email: body.email,
+    county: body.county,
+    district: body.district || '',
+    institution: body.institution,
+    course: body.course || '',
+    year: body.year || '',
+    passportPhoto: req.file ? `/api/uploads/${req.file.filename}` : '',
+    status: 'Pending',
+    registrationDate: now().slice(0, 10),
+  };
+  state.members.push(member);
+  audit(`Public member application submitted: ${member.name}`, 'Public Visitor');
+  state.notifications.unshift({
+    id: state.notifications.length + 1,
+    role: 'admin',
+    title: 'New member application',
+    message: `${member.name} submitted a membership application.`,
+    read: false,
+    time: now(),
+  });
+  res.status(201).json({ reference, status: 'Pending', message: 'Application submitted successfully.' });
+});
+
+app.get('/api/public/member-status/:reference', (req, res) => {
+  const member = state.members.find(m => m.reference === req.params.reference);
+  if (!member) return res.status(404).json({ error: 'Application reference not found.' });
+  res.json({
+    reference: member.reference,
+    name: member.name,
+    status: member.status,
+    membershipId: member.membershipId || null,
+  });
+});
+
 app.post('/api/auth/login', async (req, res) => {
   const { email, password } = req.body;
-  const user = state.users.find(u => u.email.toLowerCase() === String(email || '').toLowerCase());
+  const login = String(email || '').toLowerCase();
+  const user = state.users.find(u =>
+    u.email.toLowerCase() === login ||
+    String(u.membershipId || '').toLowerCase() === login
+  );
   if (!user || !await bcrypt.compare(password || '', user.password)) return res.status(401).json({ error: 'Invalid email or password' });
-  const token = jwt.sign({ id: user.id, name: user.name, email: user.email, role: user.role }, JWT_SECRET, { expiresIn: '8h' });
+  const token = jwt.sign({ id: user.id, name: user.name, email: user.email, role: user.role, memberId: user.memberId || null, membershipId: user.membershipId || null }, JWT_SECRET, { expiresIn: '8h' });
   res.cookie('lofa_session', token, { httpOnly: true, sameSite: 'lax', secure: process.env.NODE_ENV === 'production', maxAge: 8 * 60 * 60 * 1000 });
   res.json({ token, user: { id: user.id, name: user.name, email: user.email, role: user.role } });
 });
@@ -145,6 +293,33 @@ app.get('/api/auth/me', auth(), (req, res) => {
 app.post('/api/auth/logout', auth(), (req, res) => {
   res.clearCookie('lofa_session');
   res.json({ success: true });
+});
+app.post('/api/auth/activate', async (req, res) => {
+  const { membershipId, email, password } = req.body;
+  if (!password || password.length < 8) return res.status(400).json({ error: 'Password must be at least 8 characters.' });
+  const member = state.members.find(m =>
+    m.status === 'Approved' &&
+    (String(m.membershipId || '').toLowerCase() === String(membershipId || '').toLowerCase() ||
+     String(m.email || '').toLowerCase() === String(email || '').toLowerCase())
+  );
+  if (!member) return res.status(404).json({ error: 'Approved member account not found.' });
+  let user = state.users.find(u => u.memberId === member.id);
+  if (!user) {
+    user = { id: state.users.length + 1, name: member.name, email: member.email, membershipId: member.membershipId, role: 'member', memberId: member.id };
+    state.users.push(user);
+  }
+  user.password = await bcrypt.hash(password, 10);
+  user.activated = true;
+  res.json({ message: 'Account activated. You can now sign in.', membershipId: member.membershipId });
+});
+
+app.get('/api/member/me', auth(), (req, res) => {
+  const memberId = req.user.memberId;
+  const member = memberId ? state.members.find(m => m.id === memberId) : null;
+  if (!member && req.user.role !== 'admin') return res.status(404).json({ error: 'Member profile not found' });
+  if (!member) return res.json({ member: null, candidateApplications: [], election: state.elections[0] || null });
+  const candidateApplications = state.candidates.filter(c => c.membershipId === member.membershipId);
+  res.json({ member, candidateApplications, election: state.elections[0] || null });
 });
 
 app.get('/api/dashboard', auth(), (_req, res) => {
@@ -189,14 +364,47 @@ app.post('/api/members', auth(), (req, res) => {
 app.put('/api/members/:id', auth(), (req, res) => {
   const i = state.members.findIndex(m => m.id === Number(req.params.id));
   if (i < 0) return res.status(404).json({ error: 'Member not found' });
+  const previousStatus = state.members[i].status;
   state.members[i] = { ...state.members[i], ...req.body };
+  if (state.members[i].status === 'Approved' && !state.members[i].membershipId) {
+    state.members[i].membershipId = `LSA-${new Date().getFullYear()}-${String(state.members[i].id).padStart(3, '0')}`;
+    const existing = state.users.find(u => u.email?.toLowerCase() === state.members[i].email?.toLowerCase());
+    if (!existing) state.users.push({
+      id: state.users.length + 1,
+      name: state.members[i].name,
+      email: state.members[i].email,
+      membershipId: state.members[i].membershipId,
+      password: bcrypt.hashSync('Member@123', 10),
+      role: 'member',
+      memberId: state.members[i].id,
+      activated: false,
+    });
+  }
   audit(`Member updated: ${state.members[i].name}`, req.user.name);
+  if (previousStatus !== state.members[i].status) {
+    state.notifications.unshift({
+      id: state.notifications.length + 1,
+      role: 'member',
+      recipientId: state.members[i].id,
+      title: `Membership ${String(state.members[i].status).toLowerCase()}`,
+      message: `Your membership application was ${String(state.members[i].status).toLowerCase()}.`,
+      read: false,
+      time: now(),
+    });
+  }
   res.json(state.members[i]);
 });
 
 app.get('/api/candidates', auth(), (_req, res) => res.json(state.candidates));
 app.post('/api/candidates', auth(), candidateUpload.array('documents', 5), (req, res) => {
   const body = { ...req.body, positionId: Number(req.body.positionId), declaration: req.body.declaration === 'true' || req.body.declaration === true };
+  const candidateSchedule = state.schedules.candidate;
+  if (candidateSchedule.openDate && candidateSchedule.closeDate) {
+    const open = new Date(`${candidateSchedule.openDate}T${candidateSchedule.openTime || '00:00'}:00`);
+    const close = new Date(`${candidateSchedule.closeDate}T${candidateSchedule.closeTime || '23:59'}:00`);
+    if (Date.now() < open.getTime()) return res.status(409).json({ error: 'Candidate registration is not open yet.' });
+    if (Date.now() > close.getTime()) return res.status(409).json({ error: 'Candidate registration is closed.' });
+  }
   const documents = (req.files || []).map(file => ({ name: file.originalname, url: `/api/uploads/${file.filename}`, type: file.mimetype }));
   const member = state.members.find(m => String(m.membershipId || '').toLowerCase() === String(body.membershipId || '').toLowerCase());
   if (!member || member.status !== 'Approved') return res.status(400).json({ error: 'Candidate must be an approved registered member' });
@@ -271,6 +479,50 @@ app.put('/api/elections/:id', auth(), (req, res) => {
   res.json(state.elections[i]);
 });
 
+app.get('/api/election-schedules', auth(), (_req, res) => res.json(state.schedules));
+app.put('/api/election-schedules/:stage', auth(), (req, res) => {
+  const stage = req.params.stage;
+  if (!['registration', 'candidate', 'election'].includes(stage)) return res.status(404).json({ error: 'Unknown election stage' });
+  if (stage === 'candidate' && state.schedules.registration.status !== 'Closed') return res.status(409).json({ error: 'Complete and close member registration before candidate registration.' });
+  if (stage === 'election' && state.schedules.candidate.status !== 'Closed') return res.status(409).json({ error: 'Complete and close candidate registration before election preparation.' });
+  state.schedules[stage] = { ...state.schedules[stage], ...req.body, status: stage === 'election' ? 'Scheduled' : 'Open' };
+  audit(`${stage} election schedule saved`, req.user.name);
+  io.emit('schedule-update', state.schedules);
+  res.json(state.schedules[stage]);
+});
+
+app.post('/api/elections/:id/finalize', auth(), (req, res) => {
+  const election = state.elections.find(e => e.id === Number(req.params.id));
+  if (!election) return res.status(404).json({ error: 'Election not found' });
+  election.status = 'Upcoming';
+  election.finalized = true;
+  election.finalizedAt = now();
+  audit(`Election finalized: ${election.name}`, req.user.name);
+  res.json(election);
+});
+
+app.post('/api/elections/:id/certify', auth(), (req, res) => {
+  const election = state.elections.find(e => e.id === Number(req.params.id));
+  if (!election) return res.status(404).json({ error: 'Election not found' });
+  election.status = 'Certified';
+  election.certified = true;
+  election.certifiedAt = now();
+  audit(`Election results certified: ${election.name}`, req.user.name);
+  res.json(election);
+});
+
+app.post('/api/elections/:id/publish', auth(), (req, res) => {
+  const election = state.elections.find(e => e.id === Number(req.params.id));
+  if (!election) return res.status(404).json({ error: 'Election not found' });
+  if (!election.certified) return res.status(409).json({ error: 'Results must be certified before publication.' });
+  election.status = 'Published';
+  election.published = true;
+  election.publishedAt = now();
+  audit(`Final results published: ${election.name}`, req.user.name);
+  io.emit('final-results-published', election);
+  res.json(election);
+});
+
 app.get('/api/voting/ballot/:electionId', auth(), (req, res) => {
   const election = state.elections.find(e => e.id === Number(req.params.electionId));
   if (!election) return res.status(404).json({ error: 'Election not found' });
@@ -282,11 +534,15 @@ app.get('/api/voting/ballot/:electionId', auth(), (req, res) => {
 app.post('/api/voting/submit', auth(), (req, res) => {
   const election = state.elections.find(e => e.id === Number(req.body.electionId));
   if (!election || election.status !== 'Open') return res.status(409).json({ error: 'Voting is not open' });
-  if (state.ballots.some(b => b.electionId === election.id && b.memberId === req.user.id)) return res.status(409).json({ error: 'This member has already submitted a ballot' });
+  if (election.endDate && Date.now() > new Date(election.endDate).getTime()) return res.status(409).json({ error: 'The voting period has closed.' });
+  if (election.startDate && Date.now() < new Date(election.startDate).getTime()) return res.status(409).json({ error: 'Voting has not opened yet.' });
+  const voterIdentity = req.user.memberId || req.user.id;
+  if (state.authorizations.some(a => a.electionId === election.id && a.memberId === voterIdentity && a.consumed)) return res.status(409).json({ error: 'This member has already submitted a ballot' });
   const selections = req.body.selections || {};
   const receipt = `LSA-${crypto.randomBytes(8).toString('hex').toUpper}`;
   const ballot = { id: state.ballots.length + 1, electionId: election.id, memberId: null, selections: selections, receipt, submittedAt: now() };
   state.ballots.push(ballot);
+  state.authorizations.push({ electionId: election.id, memberId: voterIdentity, consumed: true, ballotId: ballot.id });
   audit(`Anonymous ballot submitted for ${election.name}`, `Member ${req.user.name}`, 'security');
   io.emit('results-update', { electionId: election.id });
   res.status(201).json({ receipt, message: 'Your ballot was submitted successfully' });
@@ -308,13 +564,15 @@ function resultData(election) {
   return { election, positions, eligibleVoters: eligible, ballotsSubmitted: validBallots.length, turnout: eligible ? Number((validBallots.length / eligible * 100).toFixed(1)) : 0 };
 }
 
-app.get('/api/results/live/:electionId', (req, res) => {
+app.get('/api/results/live/:electionId', auth(), (req, res) => {
+  if (!['admin', 'superadmin'].includes(req.user.role)) return res.status(403).json({ error: 'Live results are restricted to administrators.' });
   const election = state.elections.find(e => e.id === Number(req.params.electionId));
   if (!election) return res.status(404).json({ error: 'Election not found' });
   if (!election.liveVisible) return res.status(403).json({ error: 'Live results are not currently public' });
   res.json(resultData(election));
 });
 app.get('/api/results/final/:electionId', auth(), (req, res) => {
+  if (!['admin', 'superadmin', 'committee'].includes(req.user.role)) return res.status(403).json({ error: 'Final results are restricted to authorized election users.' });
   const election = state.elections.find(e => e.id === Number(req.params.electionId));
   if (!election) return res.status(404).json({ error: 'Election not found' });
   if (!election.published) return res.status(409).json({ error: 'Final results have not been published' });
@@ -322,6 +580,36 @@ app.get('/api/results/final/:electionId', auth(), (req, res) => {
 });
 
 app.get('/api/audit', auth(), (_req, res) => res.json(state.audit));
+app.get('/api/reports/:type/export', auth(), (req, res) => {
+  const format = String(req.query.format || 'csv').toLowerCase();
+  const election = state.elections[0] || null;
+  const report = {
+    type: req.params.type,
+    generatedAt: now(),
+    election,
+    totalMembers: state.members.length,
+    totalCandidates: state.candidates.length,
+  };
+  if (format === 'csv') {
+    const csv = [
+      'Section,Value',
+      `Report,${report.type}`,
+      `Generated At,${report.generatedAt}`,
+      `Election,${election?.name || ''}`,
+      `Total Members,${report.totalMembers}`,
+      `Total Candidates,${report.totalCandidates}`,
+    ].join('\n');
+    res.setHeader('Content-Type', 'text/csv');
+    res.setHeader('Content-Disposition', `attachment; filename="${req.params.type}-report.csv"`);
+    return res.send(csv);
+  }
+  if (format === 'pdf') {
+    res.setHeader('Content-Type', 'text/html');
+    res.setHeader('Content-Disposition', `inline; filename="${req.params.type}-report.html"`);
+    return res.send(`<!doctype html><html><head><title>${req.params.type} Report</title></head><body><h1>LOFA STUDENTS ASSOCIATION</h1><h2>${req.params.type} Report</h2><p>Election: ${election?.name || ''}</p><p>Generated: ${now()}</p><p>Total members: ${report.totalMembers}</p><p>Total candidates: ${report.totalCandidates}</p></body></html>`);
+  }
+  res.json(report);
+});
 app.get('/api/reports/:type', auth(), (req, res) => res.json({ type: req.params.type, generatedAt: now(), election: state.elections[0], totalMembers: state.members.length, totalCandidates: state.candidates.length }));
 
 app.use('/api', (_req, res) => res.status(404).json({ error: 'API endpoint not found' }));
@@ -336,7 +624,51 @@ app.use((req, res, next) => {
   });
 });
 
+function updateElectionSchedules() {
+  const nowMs = Date.now();
+  const registration = state.schedules.registration;
+  if (registration.openDate && registration.closeDate) {
+    const open = new Date(`${registration.openDate}T${registration.openTime || '00:00'}:00`);
+    const close = new Date(`${registration.closeDate}T${registration.closeTime || '23:59'}:00`);
+    if (nowMs >= close.getTime() && registration.status !== 'Closed') {
+      registration.status = 'Closed';
+      audit('Member registration schedule closed automatically');
+    } else if (nowMs >= open.getTime() && nowMs < close.getTime() && registration.status !== 'Open') {
+      registration.status = 'Open';
+      audit('Member registration schedule opened automatically');
+    }
+  }
+  const candidate = state.schedules.candidate;
+  if (candidate.openDate && candidate.closeDate) {
+    const open = new Date(`${candidate.openDate}T${candidate.openTime || '00:00'}:00`);
+    const close = new Date(`${candidate.closeDate}T${candidate.closeTime || '23:59'}:00`);
+    if (nowMs >= close.getTime() && candidate.status !== 'Closed') {
+      candidate.status = 'Closed';
+      audit('Candidate registration schedule closed automatically');
+    } else if (nowMs >= open.getTime() && nowMs < close.getTime() && candidate.status !== 'Open') {
+      candidate.status = 'Open';
+      audit('Candidate registration schedule opened automatically');
+    }
+  }
+  for (const election of state.elections) {
+    const open = election.startDate ? new Date(election.startDate) : null;
+    const close = election.endDate ? new Date(election.endDate) : null;
+    if (open && nowMs >= open.getTime() && election.status === 'Upcoming') {
+      election.status = 'Open';
+      audit(`Election opened automatically: ${election.name}`);
+      io.emit('election-update', election);
+    }
+    if (close && nowMs >= close.getTime() && ['Open', 'Upcoming'].includes(election.status)) {
+      election.status = 'Under Verification';
+      audit(`Election closed automatically: ${election.name}`);
+      io.emit('election-update', election);
+    }
+  }
+}
+
 initPostgres().then(() => {
+  updateElectionSchedules();
+  setInterval(updateElectionSchedules, 30000);
   server.listen(PORT, () => console.log(`LOFA election server listening on port ${PORT}; database: ${pool ? 'PostgreSQL' : 'development memory'}`));
 }).catch(error => {
   console.error('Database initialization failed:', error);
