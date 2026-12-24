@@ -17,7 +17,7 @@ const menu = [
 ];
 
 function api(path, options = {}) {
-  const token = localStorage.getItem('lofa-token');
+  const token = localStorage.getItem('lofa-token') || sessionStorage.getItem('lofa-token');
   const request = async attempt => {
     const controller = new AbortController();
     const timeout = setTimeout(() => controller.abort(), 30000);
@@ -57,6 +57,8 @@ function Login({ onLogin }) {
       const data = await api('/api/auth/login', { method: 'POST', body: JSON.stringify({ email, password }) });
       localStorage.setItem('lofa-token', data.token);
       localStorage.setItem('lofa-user', JSON.stringify(data.user));
+      sessionStorage.setItem('lofa-token', data.token);
+      sessionStorage.setItem('lofa-user', JSON.stringify(data.user));
       onLogin(data.user);
     } catch (err) { setError(err.message); }
   };
@@ -199,9 +201,22 @@ function GenericPage({ name }) {
 }
 
 export default function App() {
-  const [user,setUser]=useState(()=>JSON.parse(localStorage.getItem('lofa-user')||'null'));
+  const getStoredUser = () => {
+    try {
+      return JSON.parse(localStorage.getItem('lofa-user') || sessionStorage.getItem('lofa-user') || 'null');
+    } catch {
+      return null;
+    }
+  };
+  const [user,setUser]=useState(getStoredUser);
   const [page,setPage]=useState('Dashboard'),[mobile,setMobile]=useState(false);
-  const logout=()=>{localStorage.removeItem('lofa-token');localStorage.removeItem('lofa-user');setUser(null)};
+  const logout=()=>{
+    localStorage.removeItem('lofa-token');
+    localStorage.removeItem('lofa-user');
+    sessionStorage.removeItem('lofa-token');
+    sessionStorage.removeItem('lofa-user');
+    setUser(null);
+  };
   if(!user) return <Login onLogin={setUser}/>;
   const render=()=>{switch(page){case'Dashboard':return<Dashboard setPage={setPage}/>;case'Member Registration':return<Members/>;case'Candidate Registration':return<Candidates/>;case'Position Management':return<Positions/>;case'Election Management':return<Elections/>;case'Election & Voting':return<Ballot/>;case'Live Results':return<Results/>;case'Final Results':return<Results final/>;default:return<GenericPage name={page}/>}};
   return <div className="app-shell">
