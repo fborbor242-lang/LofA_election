@@ -5,10 +5,6 @@
       "destination": "https://lofa-election.onrender.com/api/:path*"
     },
     {
-      "source": "/socket.io/:path*",
-      "destination": "https://lofa-election.onrender.com/socket.io/:path*"
-    },
-    {
       "source": "/:path*",
       "destination": "/index.html"
     }

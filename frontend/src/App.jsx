@@ -8,7 +8,7 @@ import {
 } from 'lucide-react';
 import './index.css';
 
-const API = (import.meta.env.VITE_API_URL || 'https://lofa-election.onrender.com').replace(/\/$/, '');
+const API = (import.meta.env.VITE_API_URL || '/').replace(/\/$/, '');
 const menu = [
   ['Dashboard', LayoutDashboard], ['Member Registration', Users], ['Candidate Registration', UserPlus],
   ['Position Management', BriefcaseBusiness], ['Election Management', CalendarDays],
