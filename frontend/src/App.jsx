@@ -310,7 +310,19 @@ class PageErrorBoundary extends Component {
 }
 
 function PublicBrand() {
-  return <header className="public-nav"><a className="public-brand" href="/"><div className="crest">LSA</div><div><strong>LOFA STUDENTS ASSOCIATION</strong><span>ONLINE ELECTION MANAGEMENT SYSTEM</span></div></a><nav><a href="/">Home</a><a href="/public/about">About the Election</a><a href="/public/register">Register as a Member</a><a href="/public/status">Check Registration Status</a><a href="/public/candidates">View Candidates</a><a href="/public/timetable">Election Timetable</a><a href="/public/final-results">Final Results</a><a href="/public/contact">Contact</a><a href="/login" className="public-login">Login</a></nav></header>;
+  const path=window.location.pathname;
+  const links=[
+    ['/', 'Home'],
+    ['/public/about','About the Election'],
+    ['/public/register','Register as a Member'],
+    ['/public/status','Check Registration Status'],
+    ['/public/candidates','View Candidates'],
+    ['/public/timetable','Election Timetable'],
+    ['/public/final-results','Final Results'],
+    ['/public/contact','Contact'],
+  ];
+  const isActive=(href)=>href==='/'?path==='/' || path==='':path.startsWith(href);
+  return <header className="public-nav"><a className="public-brand" href="/"><div className="crest">LSA</div><div><strong>LOFA STUDENTS ASSOCIATION</strong><span>ONLINE ELECTION MANAGEMENT SYSTEM</span></div></a><nav>{links.map(([href,label])=><a key={href} href={href} className={isActive(href)?'active':''}>{label}</a>)}<a href="/login" className={`public-login ${path.startsWith('/login')?'active':''}`}>Login</a></nav></header>;
 }
 
 function PublicFooter() {
