@@ -390,8 +390,23 @@ function MemberPortal() {
   const [application,setApplication]=useState({positionId:'',phone:'',email:'',biography:'',manifesto:'',declaration:false});
   const [documents,setDocuments]=useState([]);
   const [positions,setPositions]=useState([]);
+  const [voteData,setVoteData]=useState(null);
+  const [voteSelections,setVoteSelections]=useState({});
+  const [voteReceipt,setVoteReceipt]=useState('');
   const load=()=>api('/api/member/me').then(setData).catch(()=>setData(null));
-  useEffect(()=>{if(user){load();api('/api/positions').then(data=>setPositions(Array.isArray(data)?data:[])).catch(()=>setPositions([]));}},[user]);
+  useEffect(()=>{
+    if(user){
+      load();
+      api('/api/positions').then(data=>setPositions(Array.isArray(data)?data:[])).catch(()=>setPositions([]));
+    }
+  },[user]);
+  useEffect(()=>{
+    if(data?.election?.status==='Open'){
+      api(`/api/voting/ballot/${data.election.id}`).then(setVoteData).catch(()=>setVoteData(null));
+    }else{
+      setVoteData(null);
+    }
+  },[data]);
   const submitLogin=async e=>{
     e.preventDefault();
     try{
@@ -423,17 +438,22 @@ function MemberPortal() {
     Array.from(documents).forEach(file=>body.append('documents',file));
     try{await api('/api/candidates',{method:'POST',body,headers:{}});setApplicationOpen(false);load();}catch(error){setError(error.message);}
   };
+  const submitBallot=async()=>{
+    if(!voteData?.election)return;
+    try{
+      const response=await api('/api/voting/submit',{method:'POST',body:JSON.stringify({electionId:voteData.election.id,selections:voteSelections})});
+      setVoteReceipt(response.receipt);
+      setVoteData(null);
+    }catch(error){setError(error.message);}
+  };
   if(!user)return <><PublicBrand/><main className="public-page"><section className="login-card member-login">{activate?<><h2>Activate Member Account</h2>{error&&<div className="alert error">{error}</div>}<form onSubmit={activateAccount}><label>Membership ID<input required value={activation.membershipId} onChange={e=>setActivation({...activation,membershipId:e.target.value})}/></label><label>Email address<input type="email" value={activation.email} onChange={e=>setActivation({...activation,email:e.target.value})}/></label><label>Create password<input type="password" required minLength={8} value={activation.password} onChange={e=>setActivation({...activation,password:e.target.value})}/></label><button className="primary full">Activate Account</button><button type="button" className="secondary full" onClick={()=>setActivate(false)}>Back to login</button></form></>:<><h2>Member Login</h2>{error&&<div className="alert error">{error}</div>}<form onSubmit={submitLogin}><label>Email address or Membership ID<input required value={login.email} onChange={e=>setLogin({...login,email:e.target.value})}/></label><label>Password<input type="password" required value={login.password} onChange={e=>setLogin({...login,password:e.target.value})}/></label><button className="primary full">Member Sign In</button><button type="button" className="text-button member-activate" onClick={()=>setActivate(true)}>Activate account</button></form></>}</section></main><PublicFooter/></>;
   const member=data?.member;
   const applications=data?.candidateApplications||[];
   const logout=()=>{localStorage.removeItem('lofa-member-token');localStorage.removeItem('lofa-member-user');setUser(null)};
-  return <><PublicBrand/><main className="member-shell"><aside className="member-sidebar"><b>{safeText(member?.name)||safeText(user.name)}</b><span>{safeText(member?.membershipId)||safeText(user.membershipId)||'Membership pending'}</span><button onClick={()=>setApplicationOpen(false)}>Dashboard</button><button onClick={()=>setApplicationOpen(true)} disabled={member?.status!=='Approved'}>Apply as a Candidate</button><button onClick={logout}>Logout</button></aside><section className="member-content"><PageHeader title="Member Dashboard" subtitle="Your membership and election information"/>{error&&<div className="alert error">{error}</div>}<div className="stat-grid"><div className="stat-card"><div className="stat-icon green"><UserCheck/></div><div><span>Membership Status</span><strong>{safeText(member?.status)||'Pending'}</strong></div></div><div className="stat-card"><div className="stat-icon blue"><Vote/></div><div><span>Voting Status</span><strong>Pending</strong></div></div><div className="stat-card"><div className="stat-icon orange"><UserPlus/></div><div><span>Candidate Applications</span><strong>{applications.length}</strong></div></div></div><section className="panel"><h3>Candidate Applications</h3>{applications.length?applications.map(a=><div className="election-row" key={a.id}><div><b>{safeText(a.position)}</b><span>{safeText(a.status)}</span></div><span className={`badge ${statusClass(a.status)}`}>{safeText(a.status)}</span></div>):<p>You have not submitted a candidate application.</p>}</section>{applicationOpen&&<Modal title="Candidate Application" onClose={()=>setApplicationOpen(false)}><form className="form-grid" onSubmit={submitCandidate}><label>Phone number<input required value={application.phone} onChange={e=>setApplication({...application,phone:e.target.value})}/></label><label>Email address<input required type="email" value={application.email} onChange={e=>setApplication({...application,email:e.target.value})}/></label><label className="span-2">Position<select required value={application.positionId} onChange={e=>setApplication({...application,positionId:e.target.value})}><option value="">Select position</option>{positions.map(p=><option value={p.id} key={p.id}>{safeText(p.name)}</option>)}</select></label><label className="span-2">Biography<textarea value={application.biography} onChange={e=>setApplication({...application,biography:e.target.value})}/></label><label className="span-2">Manifesto<textarea value={application.manifesto} onChange={e=>setApplication({...application,manifesto:e.target.value})}/></label><label className="span-2">Supporting documents<input type="file" accept=".pdf,.jpg,.jpeg,.png" multiple onChange={e=>setDocuments(e.target.files)}/></label><label className="span-2 declaration"><input type="checkbox" checked={application.declaration} onChange={e=>setApplication({...application,declaration:e.target.checked})}/> I declare that the information is true and complete.</label><div className="form-actions"><button type="button" className="secondary" onClick={()=>setApplicationOpen(false)}>Cancel</button><button className="primary">Submit Application</button></div></form></Modal>}</section></main><PublicFooter/></>;
+  return <><PublicBrand/><main className="member-shell"><aside className="member-sidebar"><b>{safeText(member?.name)||safeText(user.name)}</b><span>{safeText(member?.membershipId)||safeText(user.membershipId)||'Membership pending'}</span><button onClick={()=>setApplicationOpen(false)}>Dashboard</button><button onClick={()=>setApplicationOpen(true)} disabled={member?.status!=='Approved'}>Apply as a Candidate</button><button onClick={logout}>Logout</button></aside><section className="member-content"><PageHeader title="Member Dashboard" subtitle="Your membership and election information"/>{error&&<div className="alert error">{error}</div>}<div className="stat-grid"><div className="stat-card"><div className="stat-icon green"><UserCheck/></div><div><span>Membership Status</span><strong>{safeText(member?.status)||'Pending'}</strong></div></div><div className="stat-card"><div className="stat-icon blue"><Vote/></div><div><span>Voting Status</span><strong>{voteReceipt?'Submitted':(data?.election?.status==='Open'?'Ballot Available':safeText(data?.election?.status)||'Pending')}</strong></div></div><div className="stat-card"><div className="stat-icon orange"><UserPlus/></div><div><span>Candidate Applications</span><strong>{applications.length}</strong></div></div></div>{voteReceipt&&<section className="panel success-state"><CheckCircle2/><h3>Ballot Submitted</h3><p>Confidential receipt</p><b>{voteReceipt}</b></section>}{voteData&&<section className="panel"><h3>{safeText(voteData.election?.name)}</h3>{(voteData.positions||[]).map(position=><div className="ballot-position" key={position.id}><div className="position-title"><h3>{safeText(position.name)}</h3></div><div className="candidate-grid">{(position.candidates||[]).map(candidate=><label className={`candidate-card ${voteSelections[position.id]===candidate.id?'selected':''}`} key={candidate.id}><input type="radio" name={`member-position-${position.id}`} checked={Number(voteSelections[position.id])===candidate.id} onChange={()=>setVoteSelections({...voteSelections,[position.id]:candidate.id})}/><b>{safeText(candidate.name)}</b></label>)}</div></div>)}<div className="form-actions"><button className="primary" onClick={submitBallot}>Submit Final Ballot</button></div></section>}<section className="panel"><h3>Candidate Applications</h3>{applications.length?applications.map(a=><div className="election-row" key={a.id}><div><b>{safeText(a.position)}</b><span>{safeText(a.status)}</span></div><span className={`badge ${statusClass(a.status)}`}>{safeText(a.status)}</span></div>):<p>You have not submitted a candidate application.</p>}</section>{applicationOpen&&<Modal title="Candidate Application" onClose={()=>setApplicationOpen(false)}><form className="form-grid" onSubmit={submitCandidate}><label>Phone number<input required value={application.phone} onChange={e=>setApplication({...application,phone:e.target.value})}/></label><label>Email address<input required type="email" value={application.email} onChange={e=>setApplication({...application,email:e.target.value})}/></label><label className="span-2">Position<select required value={application.positionId} onChange={e=>setApplication({...application,positionId:e.target.value})}><option value="">Select position</option>{positions.map(p=><option value={p.id} key={p.id}>{safeText(p.name)}</option>)}</select></label><label className="span-2">Biography<textarea value={application.biography} onChange={e=>setApplication({...application,biography:e.target.value})}/></label><label className="span-2">Manifesto<textarea value={application.manifesto} onChange={e=>setApplication({...application,manifesto:e.target.value})}/></label><label className="span-2">Supporting documents<input type="file" accept=".pdf,.jpg,.jpeg,.png" multiple onChange={e=>setDocuments(e.target.files)}/></label><label className="span-2 declaration"><input type="checkbox" checked={application.declaration} onChange={e=>setApplication({...application,declaration:e.target.checked})}/> I declare that the information is true and complete.</label><div className="form-actions"><button type="button" className="secondary" onClick={()=>setApplicationOpen(false)}>Cancel</button><button className="primary">Submit Application</button></div></form></Modal>}</section></main><PublicFooter/></>;
 }
 
 export default function App() {
-  const path=window.location.pathname;
-  if(path==='/' || path.startsWith('/public')) return <PublicShell />;
-  if(path.startsWith('/member')) return <MemberPortal />;
   const getStoredUser = () => {
     try {
       const stored = localStorage.getItem('lofa-user') || sessionStorage.getItem('lofa-user');
@@ -461,6 +481,9 @@ export default function App() {
     const timer=setInterval(loadNotifications,30000);
     return()=>{socket.disconnect();clearInterval(timer)};
   }, [user]);
+  const path=window.location.pathname;
+  if(path==='/' || path.startsWith('/public')) return <PublicShell />;
+  if(path.startsWith('/member')) return <MemberPortal />;
   const logout=()=>{
     localStorage.removeItem('lofa-token');
     localStorage.removeItem('lofa-user');
