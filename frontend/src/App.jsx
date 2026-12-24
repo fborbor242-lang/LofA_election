@@ -8,7 +8,7 @@ import {
 } from 'lucide-react';
 import './index.css';
 
-const API = (import.meta.env.VITE_API_URL || '/').replace(/\/$/, '');
+const API = '';
 const menu = [
   ['Dashboard', LayoutDashboard], ['Member Registration', Users], ['Candidate Registration', UserPlus],
   ['Position Management', BriefcaseBusiness], ['Election Management', CalendarDays],
@@ -37,7 +37,7 @@ function api(path, options = {}) {
         await new Promise(resolve => setTimeout(resolve, 1500));
         return request(attempt + 1);
       }
-      throw new Error('Cannot reach the server. Verify that VITE_API_URL points to https://lofa-election.onrender.com');
+      throw new Error('Cannot reach the server. Please wait a moment and try again.');
     }
   };
   return request(1);
