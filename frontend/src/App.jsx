@@ -257,15 +257,6 @@ export default function App() {
   useEffect(() => {
     localStorage.setItem('lofa-page', page);
   }, [page]);
-  useEffect(() => {
-    const syncSession = () => setUser(getStoredUser());
-    window.addEventListener('storage', syncSession);
-    window.addEventListener('pageshow', syncSession);
-    return () => {
-      window.removeEventListener('storage', syncSession);
-      window.removeEventListener('pageshow', syncSession);
-    };
-  }, []);
   const logout=()=>{
     localStorage.removeItem('lofa-token');
     localStorage.removeItem('lofa-user');
