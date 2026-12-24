@@ -2,7 +2,7 @@ services:
   - type: web
     name: lofa-election-api
     runtime: node
-    buildCommand: if [ -d frontend ]; then cd frontend && npm ci --no-audit --no-fund && npm run build && cd ../backend && npm ci --omit=dev --no-audit --no-fund; else cd ../frontend && npm ci --no-audit --no-fund && npm run build && cd ../backend && npm ci --omit=dev --no-audit --no-fund; fi
+    buildCommand: if [ -d frontend ]; then cd frontend; elif [ -d ../frontend ]; then cd ../frontend; else echo "Frontend directory not found" && exit 1; fi; npm ci --no-audit --no-fund && ./node_modules/.bin/vite build; cd "$OLDPWD"; if [ -d backend ]; then cd backend && npm ci --omit=dev --no-audit --no-fund; elif [ -d ../backend ]; then cd ../backend && npm ci --omit=dev --no-audit --no-fund; else echo "Backend directory not found" && exit 1; fi
     startCommand: if [ -f server.cjs ]; then npm start; else cd backend && npm start; fi
     healthCheckPath: /api/health
     envVars:
