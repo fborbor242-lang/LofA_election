@@ -18,14 +18,29 @@ const menu = [
 
 function api(path, options = {}) {
   const token = localStorage.getItem('lofa-token');
-  return fetch(`${API}${path}`, {
-    ...options,
-    headers: { 'Content-Type': 'application/json', ...(token ? { Authorization: `Bearer ${token}` } : {}), ...options.headers },
-  }).then(async r => {
-    const data = r.status === 204 ? null : await r.json();
-    if (!r.ok) throw new Error(data.error || 'Request failed');
-    return data;
-  });
+  const request = async attempt => {
+    const controller = new AbortController();
+    const timeout = setTimeout(() => controller.abort(), 30000);
+    try {
+      const r = await fetch(`${API}${path}`, {
+        ...options,
+        signal: controller.signal,
+        headers: { 'Content-Type': 'application/json', ...(token ? { Authorization: `Bearer ${token}` } : {}), ...options.headers },
+      });
+      clearTimeout(timeout);
+      const data = r.status === 204 ? null : await r.json();
+      if (!r.ok) throw new Error(data.error || 'Request failed');
+      return data;
+    } catch (error) {
+      clearTimeout(timeout);
+      if (attempt < 2 && (error.name === 'AbortError' || error instanceof TypeError)) {
+        await new Promise(resolve => setTimeout(resolve, 1500));
+        return request(attempt + 1);
+      }
+      throw new Error('Cannot reach the server. Verify that VITE_API_URL points to https://lofa-election.onrender.com');
+    }
+  };
+  return request(1);
 }
 
 function Logo() {
