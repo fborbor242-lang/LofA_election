@@ -40,6 +40,9 @@ function api(path, options = {}) {
       return data;
     } catch (error) {
       clearTimeout(timeout);
+      if (!(error instanceof TypeError) && error?.name !== 'AbortError') {
+        throw error;
+      }
       if (attempt < 2 && (error.name === 'AbortError' || error instanceof TypeError)) {
         await new Promise(resolve => setTimeout(resolve, 1500));
         return request(attempt + 1);
