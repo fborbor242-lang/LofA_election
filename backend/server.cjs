@@ -326,6 +326,7 @@ app.get('/api/public/member-status/:reference', (req, res) => {
     name: member.name,
     status: member.status,
     membershipId: member.membershipId || null,
+    correction: member.correction || null,
   });
 });
 
@@ -435,9 +436,21 @@ app.post('/api/members', auth(['admin', 'superadmin']), (req, res) => {
   const missing = required.filter(field => !String(req.body[field] || '').trim());
   if (missing.length) return res.status(400).json({ error: `Missing required fields: ${missing.join(', ')}` });
   const seq = state.members.length + 1;
-  const member = { id: seq, ...req.body, membershipId: req.body.membershipId || `LSA-2026-${String(seq).padStart(3, '0')}`, status: req.body.status || 'Pending', registrationDate: req.body.registrationDate || now().slice(0, 10) };
+  const member = { id: seq, ...req.body, membershipId: req.body.membershipId || `LSA-2026-${String(seq).padStart(3, '0')}`, status: req.body.status || 'Approved', registrationDate: req.body.registrationDate || now().slice(0, 10) };
   if (state.members.some(m => String(m.membershipId).toLowerCase() === String(member.membershipId).toLowerCase()) || state.members.some(m => String(m.email || '').toLowerCase() === String(member.email || '').toLowerCase())) return res.status(409).json({ error: 'Duplicate member ID or email' });
   state.members.push(member);
+  if (member.status === 'Approved' && !state.users.some(u => String(u.email || '').toLowerCase() === String(member.email || '').toLowerCase())) {
+    state.users.push({
+      id: state.users.length + 1,
+      name: member.name,
+      email: member.email,
+      membershipId: member.membershipId,
+      password: bcrypt.hashSync('Member@123', 10),
+      role: 'member',
+      memberId: member.id,
+      activated: false,
+    });
+  }
   audit(`Member registered: ${member.name}`, req.user.name);
   persistState();
   res.status(201).json(member);
@@ -469,12 +482,15 @@ app.put('/api/members/:id', auth(['admin', 'superadmin']), (req, res) => {
   }
   audit(`Member updated: ${state.members[i].name}`, req.user.name);
   if (previousStatus !== state.members[i].status) {
+    const statusMessage = state.members[i].status === 'Correction Required'
+      ? `Correction required: ${state.members[i].correction || 'Please review and update your application.'}`
+      : `Your membership application was ${String(state.members[i].status).toLowerCase()}.`;
     state.notifications.unshift({
       id: state.notifications.length + 1,
       role: 'member',
       recipientId: state.members[i].id,
       title: `Membership ${String(state.members[i].status).toLowerCase()}`,
-      message: `Your membership application was ${String(state.members[i].status).toLowerCase()}.`,
+      message: statusMessage,
       read: false,
       time: now(),
     });

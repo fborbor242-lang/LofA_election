@@ -155,7 +155,7 @@ function Members() {
   const [rows, setRows] = useState([]), [q, setQ] = useState(''), [open, setOpen] = useState(false);
   const [editing, setEditing] = useState(null), [error, setError] = useState('');
   const [submitting, setSubmitting] = useState(false);
-  const emptyForm={ name:'', membershipId:'', gender:'', phone:'', email:'', county:'', district:'', institution:'', course:'', year:'', status:'Pending' };
+  const emptyForm={ name:'', membershipId:'', gender:'', phone:'', email:'', county:'', district:'', institution:'', course:'', year:'', status:'Approved' };
   const load = () => api(`/api/members?q=${encodeURIComponent(q)}`).then(data => setRows(Array.isArray(data) ? data : [])).catch(() => setRows([]));
   useEffect(() => { load(); }, []);
   const [form, setForm] = useState(emptyForm);
@@ -176,7 +176,7 @@ function Members() {
       name:safeText(row.name),membershipId:safeText(row.membershipId),gender:safeText(row.gender),
       phone:safeText(row.phone),email:safeText(row.email),county:safeText(row.county),
       district:safeText(row.district),institution:safeText(row.institution),
-      course:safeText(row.course),year:safeText(row.year),status:safeText(row.status)||'Pending'
+      course:safeText(row.course),year:safeText(row.year),status:safeText(row.status)||'Approved'
     });
     setError('');
     setOpen(true);
@@ -184,6 +184,12 @@ function Members() {
   const closeModal=()=>{setOpen(false);setEditing(null);setForm(emptyForm);setError('');};
   const updateStatus=(row,status)=>{
     api(`/api/members/${row.id}`,{method:'PUT',body:JSON.stringify({status})})
+      .then(load).catch(err=>alert(err.message));
+  };
+  const requestCorrection=row=>{
+    const correction=window.prompt(`What corrections are required for ${safeText(row.name)}?`);
+    if(!correction||!correction.trim())return;
+    api(`/api/members/${row.id}`,{method:'PUT',body:JSON.stringify({status:'Correction Required',correction:correction.trim()})})
       .then(load).catch(err=>alert(err.message));
   };
   return <>
@@ -194,6 +200,11 @@ function Members() {
         status:<span className={`badge ${statusClass(r.status)}`}>{safeText(r.status)}</span>,
         actions:<div className="row-actions">
           <button title="Edit member" onClick={()=>editMember(r)}>Edit</button>
+          {(r.status==='Pending'||r.status==='Correction Required')&&<>
+            <button className="approve-button" title="Approve member" onClick={()=>updateStatus(r,'Approved')}>Approve</button>
+            <button title="Request corrections" onClick={()=>requestCorrection(r)}>Corrections</button>
+            <button className="reject-button" title="Reject member" onClick={()=>{if(window.confirm(`Reject ${safeText(r.name)}?`))updateStatus(r,'Rejected');}}>Reject</button>
+          </>}
           {r.status==='Deactivated'
             ? <button title="Reactivate member" onClick={()=>updateStatus(r,'Approved')}>Reactivate</button>
             : <button className="deactivate-button" title="Deactivate member" onClick={()=>{if(window.confirm(`Deactivate ${safeText(r.name)}?`))updateStatus(r,'Deactivated');}}>Deactivate</button>}
@@ -204,7 +215,7 @@ function Members() {
       {error&&<div className="alert error span-2">{error}</div>}
       {[['name','Full name'],['membershipId','Membership ID (optional)'],['phone','Phone number'],['email','Email address'],['county','County'],['district','District'],['institution','Institution'],['course','Course of study'],['year','Year of study']].map(([key,label]) => <label key={key}>{label}<input value={form[key]} onChange={e => setForm({...form,[key]:e.target.value})} required={key !== 'membershipId'} /></label>)}
       <label>Gender<select value={form.gender} onChange={e => setForm({...form,gender:e.target.value})}><option value="">Select</option><option>Male</option><option>Female</option></select></label>
-      {editing&&<label>Status<select value={form.status} onChange={e=>setForm({...form,status:e.target.value})}><option>Pending</option><option>Approved</option><option>Rejected</option><option>Deactivated</option></select></label>}
+      {editing&&<label>Status<select value={form.status} onChange={e=>setForm({...form,status:e.target.value})}><option>Pending</option><option>Approved</option><option>Correction Required</option><option>Rejected</option><option>Deactivated</option></select></label>}
       <div className="form-actions"><button type="button" className="secondary" onClick={closeModal}>Cancel</button><button className="primary" type="submit" disabled={submitting}>{submitting?(editing?'Saving...':'Registering...'):(editing?'Save Changes':'Register Member')}</button></div>
     </form></Modal>}
   </>;
@@ -419,7 +430,7 @@ function PublicStatus() {
   const [reference,setReference]=useState('');
   const [result,setResult]=useState(null);
   const check=async e=>{e.preventDefault();try{setResult(await api(`/api/public/member-status/${encodeURIComponent(reference)}`));}catch(error){setResult({error:error.message});}};
-  return <><PublicBrand/><main className="public-page"><PageHeader title="Check Registration Status" subtitle="Enter your application reference"/><section className="panel"><form className="status-form" onSubmit={check}><input required placeholder="LSA-M-2026-00001" value={reference} onChange={e=>setReference(e.target.value)}/><button className="primary">Check Status</button></form>{result&&<div className={result.error?'alert error':'status-result'}>{result.error||`Reference: ${result.reference} | Status: ${result.status} | Membership ID: ${result.membershipId||'Pending'}`}</div>}</section></main><PublicFooter/></>;
+  return <><PublicBrand/><main className="public-page"><PageHeader title="Check Registration Status" subtitle="Enter your application reference"/><section className="panel"><form className="status-form" onSubmit={check}><input required placeholder="LSA-M-2026-00001" value={reference} onChange={e=>setReference(e.target.value)}/><button className="primary">Check Status</button></form>{result&&<div className={result.error?'alert error':'status-result'}>{result.error||`Reference: ${result.reference} | Status: ${result.status} | Membership ID: ${result.membershipId||'Pending'}${result.correction?` | Correction: ${result.correction}`:''}`}</div>}</section></main><PublicFooter/></>;
 }
 
 function PublicAbout() {
