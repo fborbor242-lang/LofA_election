@@ -3,7 +3,7 @@ import { io } from 'socket.io-client';
 import {
   LayoutDashboard, Users, UserPlus, BriefcaseBusiness, CalendarDays, Vote,
   Activity, Trophy, FileText, ShieldCheck, Settings, LogOut, Search,
-  Download, Plus, CheckCircle2, XCircle, Menu, X, Bell, ChevronRight,
+  Download, Plus, CheckCircle2, Menu, X, Bell, ChevronRight,
   TrendingUp, UserCheck, Clock3, ReceiptText, Printer
 } from 'lucide-react';
 import './index.css';
@@ -236,7 +236,21 @@ function Candidates() {
     Array.from(documents).forEach(file=>body.append('documents',file));
     api('/api/candidates',{method:'POST',body,headers:{}}).then(()=>{setOpen(false);setDocuments([]);setDeclaration(false);load()}).catch(err=>alert(err.message));
   };
-  const setStatus=(row,status)=>api(`/api/candidates/${row.id}`,{method:'PUT',body:JSON.stringify({status})}).then(load);
+  const setCandidateAction=(row,action)=>{
+    if(!action)return;
+    if(action==='Correction Required'){
+      const correction=window.prompt(`What corrections are required for ${safeText(row.name)}?`);
+      if(!correction||!correction.trim())return;
+      api(`/api/candidates/${row.id}`,{method:'PUT',body:JSON.stringify({status:action,correction:correction.trim()})})
+        .then(load).catch(err=>alert(err.message));
+      return;
+    }
+    if(action==='Rejected'||action==='Disqualified'){
+      if(!window.confirm(`${action==='Disqualified'?'Disqualify':'Reject'} ${safeText(row.name)}?`))return;
+    }
+    api(`/api/candidates/${row.id}`,{method:'PUT',body:JSON.stringify({status:action})})
+      .then(load).catch(err=>alert(err.message));
+  };
   const downloadDocument=async document=>{
     const token=localStorage.getItem('lofa-token')||sessionStorage.getItem('lofa-token');
     const response=await fetch(`${API}${document.url}`,{headers:token?{Authorization:`Bearer ${token}`}:{},credentials:'include'});
@@ -251,7 +265,7 @@ function Candidates() {
   };
   return <>
     <PageHeader title="Candidate Registration" subtitle="Nominate and approve candidates" action={<button className="primary" onClick={()=>setOpen(true)}><Plus/> Add Candidate</button>} />
-    <section className="panel"><DataTable columns={['name','membershipId','position','status','documents','actions']} rows={rows.map(r=>({...r,status:<span className={`badge ${statusClass(r.status)}`}>{safeText(r.status)}</span>,documents:Array.isArray(r.documents)&&r.documents.length?<span>{r.documents.map((d,i)=><button className="document-link" key={d.url||i} onClick={()=>downloadDocument(d).catch(err=>alert(err.message))}>{safeText(d.name)}{i<r.documents.length-1?', ':''}</button>)}</span>:'—',actions:<div className="row-actions">{r.status!=='Approved'&&<button title="Approve" onClick={()=>setStatus(r,'Approved')}><CheckCircle2/></button>}<button title="Reject" onClick={()=>setStatus(r,'Rejected')}><XCircle/></button></div>}))} /></section>
+    <section className="panel"><DataTable columns={['name','membershipId','position','status','documents','actions']} rows={rows.map(r=>({...r,status:<span className={`badge ${statusClass(r.status)}`}>{safeText(r.status)}</span>,documents:Array.isArray(r.documents)&&r.documents.length?<span>{r.documents.map((d,i)=><button className="document-link" key={d.url||i} onClick={()=>downloadDocument(d).catch(err=>alert(err.message))}>{safeText(d.name)}{i<r.documents.length-1?', ':''}</button>)}</span>:'—',actions:<select className="candidate-action-select" value="" onChange={e=>setCandidateAction(r,e.target.value)}><option value="">Actions</option><option value="Approved">Approve</option><option value="Rejected">Reject</option><option value="Correction Required">Request Correction</option><option value="Disqualified">Disqualify</option></select>}))} /></section>
     {open&&<Modal title="Candidate Nomination" onClose={()=>setOpen(false)}><form className="form-grid" onSubmit={submit}>
       <label>Candidate full name<input value={form.name} onChange={e=>setForm({...form,name:e.target.value})} required/></label>
       <label>Membership ID<input value={form.membershipId} onChange={e=>setForm({...form,membershipId:e.target.value})} required/></label>

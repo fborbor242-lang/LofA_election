@@ -539,20 +539,31 @@ app.post('/api/candidates', auth(['admin', 'superadmin', 'member', 'candidate'])
 app.put('/api/candidates/:id', auth(['admin', 'superadmin']), (req, res) => {
   const i = state.candidates.findIndex(c => c.id === Number(req.params.id));
   if (i < 0) return res.status(404).json({ error: 'Candidate not found' });
+  const allowedStatuses = ['Pending', 'Approved', 'Rejected', 'Correction Required', 'Disqualified'];
+  if (req.body.status && !allowedStatuses.includes(req.body.status)) {
+    return res.status(400).json({ error: 'Invalid candidate status' });
+  }
   state.candidates[i] = { ...state.candidates[i], ...req.body };
   audit(`Candidate updated: ${state.candidates[i].name}`, req.user.name);
-  if (req.body.status && ['Approved', 'Rejected'].includes(req.body.status)) {
+  if (req.body.status) {
     const member = state.members.find(m => m.membershipId === state.candidates[i].membershipId);
     if (req.body.status === 'Approved' && member) {
       const user = state.users.find(u => u.memberId === member.id);
       if (user) user.role = 'candidate';
     }
+    if (['Rejected', 'Disqualified', 'Correction Required'].includes(req.body.status) && member) {
+      const user = state.users.find(u => u.memberId === member.id);
+      if (user && user.role === 'candidate') user.role = 'member';
+    }
+    const statusMessage = req.body.status === 'Correction Required'
+      ? `Correction required: ${req.body.correction || 'Please review and update your candidate application.'}`
+      : `Your candidate application for ${state.candidates[i].position} is now ${req.body.status.toLowerCase()}.`;
     state.notifications.unshift({
       id: state.notifications.length + 1,
       role: 'member',
       recipientId: member?.id,
       title: `Candidate application ${req.body.status.toLowerCase()}`,
-      message: `Your candidate application for ${state.candidates[i].position} was ${req.body.status.toLowerCase()}.`,
+      message: statusMessage,
       read: false,
       time: now(),
     });
