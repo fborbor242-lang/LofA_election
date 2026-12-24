@@ -30,7 +30,7 @@ Change this password in production.
 ## Render
 
 Use the repository root and deploy `render.yaml`.
-- Render installs dependencies in `frontend/` and `backend/`
+- Render installs locked dependencies in `frontend/` and `backend/`
 - Render starts `npm --prefix backend start`
 - `DATABASE_URL`, PostgreSQL, SSL and `JWT_SECRET` are configured from the blueprint
 - Set `NODE_ENV=production`

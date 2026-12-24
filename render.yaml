@@ -2,8 +2,8 @@ services:
   - type: web
     name: lofa-election-api
     runtime: node
-    buildCommand: npm install --prefix frontend && npm install --prefix backend && npm run build
-    startCommand: npm --prefix backend start
+    buildCommand: if [ -d frontend ]; then npm ci --prefix frontend && npm ci --prefix backend && npm run build --prefix frontend; else cd .. && npm ci --prefix frontend && npm ci --prefix backend && npm run build --prefix frontend; fi
+    startCommand: if [ -d backend ]; then npm --prefix backend start; else npm start; fi
     healthCheckPath: /api/health
     envVars:
       - key: NODE_VERSION
