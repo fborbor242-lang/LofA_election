@@ -28,7 +28,11 @@ function api(path, options = {}) {
         ...options,
         credentials: 'include',
         signal: controller.signal,
-        headers: { 'Content-Type': 'application/json', ...(token ? { Authorization: `Bearer ${token}` } : {}), ...options.headers },
+        headers: {
+          ...(options.body instanceof FormData ? {} : { 'Content-Type': 'application/json' }),
+          ...(token ? { Authorization: `Bearer ${token}` } : {}),
+          ...options.headers,
+        },
       });
       clearTimeout(timeout);
       const data = r.status === 204 ? null : await r.json();
@@ -142,13 +146,34 @@ function Members() {
 function Candidates() {
   const [rows,setRows]=useState([]), [positions,setPositions]=useState([]), [open,setOpen]=useState(false);
   const [form,setForm]=useState({name:'',membershipId:'',positionId:'',phone:'',email:'',biography:'',manifesto:''});
+  const [documents,setDocuments]=useState([]);
+  const [declaration,setDeclaration]=useState(false);
   const load=()=>Promise.all([api('/api/candidates'),api('/api/positions')]).then(([c,p])=>{setRows(Array.isArray(c)?c:[]);setPositions(Array.isArray(p)?p:[])}).catch(()=>{setRows([]);setPositions([])});
   useEffect(() => { load(); }, []);
-  const submit=e=>{e.preventDefault();api('/api/candidates',{method:'POST',body:JSON.stringify({...form,positionId:Number(form.positionId)})}).then(()=>{setOpen(false);load()}).catch(err=>alert(err.message));};
+  const submit=e=>{
+    e.preventDefault();
+    if(!declaration) return alert('You must accept the candidate declaration.');
+    const body=new FormData();
+    Object.entries({...form,positionId:Number(form.positionId),declaration:'true'}).forEach(([key,value])=>body.append(key,String(value)));
+    Array.from(documents).forEach(file=>body.append('documents',file));
+    api('/api/candidates',{method:'POST',body,headers:{}}).then(()=>{setOpen(false);setDocuments([]);setDeclaration(false);load()}).catch(err=>alert(err.message));
+  };
   const setStatus=(row,status)=>api(`/api/candidates/${row.id}`,{method:'PUT',body:JSON.stringify({status})}).then(load);
+  const downloadDocument=async document=>{
+    const token=localStorage.getItem('lofa-token')||sessionStorage.getItem('lofa-token');
+    const response=await fetch(`${API}${document.url}`,{headers:token?{Authorization:`Bearer ${token}`}:{},credentials:'include'});
+    if(!response.ok) throw new Error('Could not download supporting document');
+    const blob=await response.blob();
+    const objectUrl=URL.createObjectURL(blob);
+    const link=window.document.createElement('a');
+    link.href=objectUrl;
+    link.download=document.name||'candidate-document';
+    link.click();
+    URL.revokeObjectURL(objectUrl);
+  };
   return <>
     <PageHeader title="Candidate Registration" subtitle="Nominate and approve candidates" action={<button className="primary" onClick={()=>setOpen(true)}><Plus/> Add Candidate</button>} />
-    <section className="panel"><DataTable columns={['name','membershipId','position','status','actions']} rows={rows.map(r=>({...r,status:<span className={`badge ${statusClass(r.status)}`}>{safeText(r.status)}</span>,actions:<div className="row-actions">{r.status!=='Approved'&&<button title="Approve" onClick={()=>setStatus(r,'Approved')}><CheckCircle2/></button>}<button title="Reject" onClick={()=>setStatus(r,'Rejected')}><XCircle/></button></div>}))} /></section>
+    <section className="panel"><DataTable columns={['name','membershipId','position','status','documents','actions']} rows={rows.map(r=>({...r,status:<span className={`badge ${statusClass(r.status)}`}>{safeText(r.status)}</span>,documents:Array.isArray(r.documents)&&r.documents.length?<span>{r.documents.map((d,i)=><button className="document-link" key={d.url||i} onClick={()=>downloadDocument(d).catch(err=>alert(err.message))}>{safeText(d.name)}{i<r.documents.length-1?', ':''}</button>)}</span>:'—',actions:<div className="row-actions">{r.status!=='Approved'&&<button title="Approve" onClick={()=>setStatus(r,'Approved')}><CheckCircle2/></button>}<button title="Reject" onClick={()=>setStatus(r,'Rejected')}><XCircle/></button></div>}))} /></section>
     {open&&<Modal title="Candidate Nomination" onClose={()=>setOpen(false)}><form className="form-grid" onSubmit={submit}>
       <label>Candidate full name<input value={form.name} onChange={e=>setForm({...form,name:e.target.value})} required/></label>
       <label>Membership ID<input value={form.membershipId} onChange={e=>setForm({...form,membershipId:e.target.value})} required/></label>
@@ -157,6 +182,8 @@ function Candidates() {
       <label>Email<input type="email" value={form.email} onChange={e=>setForm({...form,email:e.target.value})}/></label>
       <label className="span-2">Biography<textarea value={form.biography} onChange={e=>setForm({...form,biography:e.target.value})}/></label>
       <label className="span-2">Manifesto<textarea value={form.manifesto} onChange={e=>setForm({...form,manifesto:e.target.value})}/></label>
+      <label className="span-2">Supporting documents <input type="file" accept=".pdf,.jpg,.jpeg,.png" multiple onChange={e=>setDocuments(e.target.files)} /></label>
+      <label className="span-2 declaration"><input type="checkbox" checked={declaration} onChange={e=>setDeclaration(e.target.checked)} /> I declare that the information provided is true and complete.</label>
       <div className="form-actions"><button type="button" className="secondary" onClick={()=>setOpen(false)}>Cancel</button><button className="primary">Submit Nomination</button></div>
     </form></Modal>}
   </>;
@@ -254,9 +281,20 @@ export default function App() {
   const [user,setUser]=useState(getStoredUser);
   const [page,setPage]=useState(() => localStorage.getItem('lofa-page') || 'Dashboard');
   const [mobile,setMobile]=useState(false);
+  const [notifications,setNotifications]=useState([]);
+  const [notificationsOpen,setNotificationsOpen]=useState(false);
   useEffect(() => {
     localStorage.setItem('lofa-page', page);
   }, [page]);
+  useEffect(() => {
+    if(!user) return;
+    const loadNotifications=()=>api('/api/notifications').then(data=>setNotifications(Array.isArray(data)?data:[])).catch(()=>setNotifications([]));
+    loadNotifications();
+    const socket=io(API||window.location.origin);
+    socket.on('notification', loadNotifications);
+    const timer=setInterval(loadNotifications,30000);
+    return()=>{socket.disconnect();clearInterval(timer)};
+  }, [user]);
   const logout=()=>{
     localStorage.removeItem('lofa-token');
     localStorage.removeItem('lofa-user');
@@ -267,12 +305,14 @@ export default function App() {
   if(!user) return <Login onLogin={setUser}/>;
   const render=()=>{switch(page){case'Dashboard':return<Dashboard setPage={setPage}/>;case'Member Registration':return<Members/>;case'Candidate Registration':return<Candidates/>;case'Position Management':return<Positions/>;case'Election Management':return<Elections/>;case'Election & Voting':return<Ballot/>;case'Live Results':return<Results/>;case'Final Results':return<Results final/>;default:return<GenericPage name={page}/>}};
   const initials=safeText(user?.name).split(' ').filter(Boolean).map(x=>x[0]).join('').slice(0,2).toUpperCase()||'EA';
+  const unreadCount=notifications.filter(item=>!item?.read).length;
+  const markNotificationRead=(id)=>api(`/api/notifications/${id}/read`,{method:'PUT'}).then(()=>setNotifications(items=>items.map(item=>item.id===id?{...item,read:true}:item))).catch(()=>{});
   return <div className="app-shell">
     {mobile&&<button className="mobile-overlay" onClick={()=>setMobile(false)} />}
     <aside className={mobile?'sidebar open':'sidebar'}><div className="sidebar-brand"><div className="crest">LSA</div><div><strong>LOFA STUDENTS</strong><span>ASSOCIATION</span></div><button className="mobile-close" onClick={()=>setMobile(false)}><X/></button></div>
       <nav>{menu.map(([label,Icon])=>{const active=page===label;return <button key={label} className={active?'active':''} onClick={()=>{setPage(label);setMobile(false)}}><Icon/><span>{label}</span></button>})}</nav>
       <button className="logout" onClick={logout}><LogOut/><span>Logout</span></button>
     </aside>
-    <div className="workspace"><header className="topbar"><button className="menu-button" onClick={()=>setMobile(true)}><Menu/></button><Logo/><div className="top-actions"><button><Bell/></button><div className="admin-avatar">{initials}</div></div></header><main className="content"><PageErrorBoundary key={page}>{render()}</PageErrorBoundary></main></div>
+    <div className="workspace"><header className="topbar"><button className="menu-button" onClick={()=>setMobile(true)}><Menu/></button><Logo/><div className="top-actions"><div className="notification-wrap"><button className="notification-button" onClick={()=>setNotificationsOpen(open=>!open)} aria-label="Notifications"><Bell />{unreadCount>0&&<span className="notification-count">{unreadCount}</span>}</button>{notificationsOpen&&<div className="notification-panel"><div className="notification-head"><b>Notifications</b><button onClick={()=>setNotificationsOpen(false)}>Close</button></div>{notifications.length?notifications.map(item=><button className={`notification-item ${item.read?'read':''}`} key={item.id} onClick={()=>markNotificationRead(item.id)}><b>{safeText(item.title)}</b><span>{safeText(item.message)}</span><small>{safeText(item.time)}</small></button>):<div className="notification-empty">No notifications</div>}</div>}</div><div className="admin-avatar">{initials}</div></div></header><main className="content"><PageErrorBoundary key={page}>{render()}</PageErrorBoundary></main></div>
   </div>;
 }

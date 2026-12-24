@@ -10,6 +10,8 @@ const http = require('http');
 const { Server } = require('socket.io');
 const crypto = require('crypto');
 const path = require('path');
+const fs = require('fs');
+const multer = require('multer');
 
 const app = express();
 const server = http.createServer(app);
@@ -17,12 +19,30 @@ const io = new Server(server, { cors: { origin: process.env.CLIENT_ORIGIN || '*'
 const PORT = process.env.PORT || 5000;
 const JWT_SECRET = process.env.JWT_SECRET || 'development-only-change-this-secret';
 const pool = process.env.DATABASE_URL ? new Pool({ connectionString: process.env.DATABASE_URL, ssl: process.env.PGSSL === 'false' ? false : { rejectUnauthorized: false } }) : null;
+const uploadDir = path.join(__dirname, 'uploads');
+if (!fs.existsSync(uploadDir)) fs.mkdirSync(uploadDir, { recursive: true });
+const candidateUpload = multer({
+  storage: multer.diskStorage({
+    destination: uploadDir,
+    filename: (_req, file, cb) => cb(null, `${Date.now()}-${crypto.randomBytes(8).toString('hex')}${path.extname(file.originalname).toLowerCase()}`)
+  }),
+  limits: { fileSize: 5 * 1024 * 1024, files: 5 },
+  fileFilter: (_req, file, cb) => {
+    const allowed = ['.pdf', '.jpg', '.jpeg', '.png'];
+    cb(allowed.includes(path.extname(file.originalname).toLowerCase()) ? null : new Error('Only PDF, JPG and PNG documents are allowed'), allowed.includes(path.extname(file.originalname).toLowerCase()));
+  }
+});
 
 app.use(helmet({ contentSecurityPolicy: false }));
 app.use(cors({ origin: process.env.CLIENT_ORIGIN || true, credentials: true }));
 app.use(express.json({ limit: '2mb' }));
 app.use(morgan('combined'));
 app.use('/api', rateLimit({ windowMs: 15 * 60 * 1000, limit: 300, standardHeaders: true, legacyHeaders: false }));
+app.get('/api/uploads/:filename', auth(), (req, res) => {
+  res.sendFile(path.join(uploadDir, path.basename(req.params.filename)), error => {
+    if (error) res.status(404).json({ error: 'Supporting document not found' });
+  });
+});
 
 const now = () => new Date().toISOString();
 const demoPassword = bcrypt.hashSync('Admin@123', 10);
@@ -45,6 +65,9 @@ const state = {
   ballots: [],
   authorizations: [],
   audit: [{ id: 1, time: now(), action: 'System initialized', actor: 'System', type: 'success' }],
+  notifications: [
+    { id: 1, role: 'admin', title: 'Candidate application review', message: 'Review pending candidate nominations.', read: false, time: now() },
+  ],
 };
 
 async function initPostgres() {
@@ -62,7 +85,8 @@ async function initPostgres() {
     CREATE TABLE IF NOT EXISTS candidates (
       id SERIAL PRIMARY KEY, name TEXT NOT NULL, membership_id TEXT NOT NULL,
       position_id INTEGER REFERENCES positions(id), biography TEXT, manifesto TEXT,
-      phone TEXT, email TEXT, status TEXT DEFAULT 'Pending'
+      phone TEXT, email TEXT, status TEXT DEFAULT 'Pending',
+      documents JSONB DEFAULT '[]'::jsonb, declaration BOOLEAN DEFAULT false
     );
     CREATE TABLE IF NOT EXISTS elections (
       id SERIAL PRIMARY KEY, name TEXT NOT NULL, start_at TIMESTAMPTZ, end_at TIMESTAMPTZ,
@@ -137,14 +161,27 @@ app.get('/api/dashboard', auth(), (_req, res) => {
   });
 });
 
+app.get('/api/notifications', auth(), (req, res) => {
+  const role = req.user.role || 'member';
+  const items = state.notifications.filter(n => n.role === role || n.role === 'all')
+    .concat(state.notifications.filter(n => n.recipientId === req.user.id));
+  res.json(items.filter((item, index, all) => all.findIndex(x => x.id === item.id) === index));
+});
+app.put('/api/notifications/:id/read', auth(), (req, res) => {
+  const notification = state.notifications.find(n => n.id === Number(req.params.id));
+  if (!notification) return res.status(404).json({ error: 'Notification not found' });
+  notification.read = true;
+  res.json(notification);
+});
+
 app.get('/api/members', auth(), (req, res) => {
-  const q = String(req.query.q || '').toLower();
-  res.json(state.members.filter(m => !q || [m.name, m.membershipId, m.email, m.county].some(v => String(v || '').toLower().includes(q))));
+  const q = String(req.query.q || '').toLowerCase();
+  res.json(state.members.filter(m => !q || [m.name, m.membershipId, m.email, m.county].some(v => String(v || '').toLowerCase().includes(q))));
 });
 app.post('/api/members', auth(), (req, res) => {
   const seq = state.members.length + 1;
   const member = { id: seq, ...req.body, membershipId: req.body.membershipId || `LSA-2026-${String(seq).padStart(3, '0')}`, status: req.body.status || 'Pending', registrationDate: req.body.registrationDate || now().slice(0, 10) };
-  if (state.members.some(m => m.membershipId.toLower() === member.membershipId.toLower()) || state.members.some(m => m.email?.toLower() === member.email?.toLower())) return res.status(409).json({ error: 'Duplicate member ID or email' });
+  if (state.members.some(m => String(m.membershipId).toLowerCase() === String(member.membershipId).toLowerCase()) || state.members.some(m => String(m.email || '').toLowerCase() === String(member.email || '').toLowerCase())) return res.status(409).json({ error: 'Duplicate member ID or email' });
   state.members.push(member);
   audit(`Member registered: ${member.name}`, req.user.name);
   res.status(201).json(member);
@@ -158,15 +195,20 @@ app.put('/api/members/:id', auth(), (req, res) => {
 });
 
 app.get('/api/candidates', auth(), (_req, res) => res.json(state.candidates));
-app.post('/api/candidates', auth(), (req, res) => {
-  const member = state.members.find(m => m.membershipId.toLower() === String(req.body.membershipId || '').toLower());
+app.post('/api/candidates', auth(), candidateUpload.array('documents', 5), (req, res) => {
+  const body = { ...req.body, positionId: Number(req.body.positionId), declaration: req.body.declaration === 'true' || req.body.declaration === true };
+  const documents = (req.files || []).map(file => ({ name: file.originalname, url: `/api/uploads/${file.filename}`, type: file.mimetype }));
+  const member = state.members.find(m => String(m.membershipId || '').toLowerCase() === String(body.membershipId || '').toLowerCase());
   if (!member || member.status !== 'Approved') return res.status(400).json({ error: 'Candidate must be an approved registered member' });
-  const position = state.positions.find(p => p.id === Number(req.body.positionId));
+  const position = state.positions.find(p => p.id === body.positionId);
   if (!position) return res.status(400).json({ error: 'Invalid position' });
-  if (state.candidates.some(c => c.membershipId.toLower() === member.membershipId.toLower() && c.positionId === position.id)) return res.status(409).json({ error: 'Member already nominated for this position' });
-  const candidate = { id: state.candidates.length + 1, ...req.body, name: req.body.name || member.name, position: position.name, positionId: position.id, status: 'Pending' };
+  if (!body.declaration) return res.status(400).json({ error: 'Candidate declaration is required' });
+  if (state.candidates.some(c => String(c.membershipId || '').toLowerCase() === String(member.membershipId || '').toLowerCase() && c.positionId === position.id)) return res.status(409).json({ error: 'Member already nominated for this position' });
+  const candidate = { id: state.candidates.length + 1, ...body, name: body.name || member.name, position: position.name, positionId: position.id, status: 'Pending', documents };
   state.candidates.push(candidate);
   audit(`Candidate nomination submitted: ${candidate.name}`, req.user.name);
+  state.notifications.unshift({ id: state.notifications.length + 1, role: 'admin', title: 'New candidate application', message: `${candidate.name} applied for ${position.name}.`, read: false, time: now() });
+  io.emit('notification', { role: 'admin', title: 'New candidate application', message: `${candidate.name} applied for ${position.name}.` });
   res.status(201).json(candidate);
 });
 app.put('/api/candidates/:id', auth(), (req, res) => {
@@ -174,6 +216,19 @@ app.put('/api/candidates/:id', auth(), (req, res) => {
   if (i < 0) return res.status(404).json({ error: 'Candidate not found' });
   state.candidates[i] = { ...state.candidates[i], ...req.body };
   audit(`Candidate updated: ${state.candidates[i].name}`, req.user.name);
+  if (req.body.status && ['Approved', 'Rejected'].includes(req.body.status)) {
+    const member = state.members.find(m => m.membershipId === state.candidates[i].membershipId);
+    state.notifications.unshift({
+      id: state.notifications.length + 1,
+      role: 'member',
+      recipientId: member?.id,
+      title: `Candidate application ${req.body.status.toLowerCase()}`,
+      message: `Your candidate application for ${state.candidates[i].position} was ${req.body.status.toLowerCase()}.`,
+      read: false,
+      time: now(),
+    });
+    io.emit('notification', { role: 'member', title: `Candidate application ${req.body.status.toLowerCase()}`, message: `Your candidate application was ${req.body.status.toLowerCase()}.` });
+  }
   res.json(state.candidates[i]);
 });
 
