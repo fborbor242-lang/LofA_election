@@ -227,17 +227,9 @@ class PageErrorBoundary extends Component {
     super(props);
     this.state = { failed: false };
   }
-
   static getDerivedStateFromError() {
     return { failed: true };
   }
-
-  componentDidUpdate(previousProps) {
-    if (previousProps.resetKey !== this.props.resetKey && this.state.failed) {
-      this.setState({ failed: false });
-    }
-  }
-
   render() {
     if (this.state.failed) {
       return <section className="panel empty-state"><h3>This page could not be loaded</h3><p>Use the sidebar to open another module.</p></section>;
@@ -282,12 +274,12 @@ export default function App() {
   if(!user) return <Login onLogin={setUser}/>;
   const render=()=>{switch(page){case'Dashboard':return<Dashboard setPage={setPage}/>;case'Member Registration':return<Members/>;case'Candidate Registration':return<Candidates/>;case'Position Management':return<Positions/>;case'Election Management':return<Elections/>;case'Election & Voting':return<Ballot/>;case'Live Results':return<Results/>;case'Final Results':return<Results final/>;default:return<GenericPage name={page}/>}};
   const initials=safeText(user?.name).split(' ').filter(Boolean).map(x=>x[0]).join('').slice(0,2).toUpperCase()||'EA';
-  return <PageErrorBoundary resetKey={page}><div className="app-shell">
+  return <div className="app-shell">
     {mobile&&<button className="mobile-overlay" onClick={()=>setMobile(false)} />}
     <aside className={mobile?'sidebar open':'sidebar'}><div className="sidebar-brand"><div className="crest">LSA</div><div><strong>LOFA STUDENTS</strong><span>ASSOCIATION</span></div><button className="mobile-close" onClick={()=>setMobile(false)}><X/></button></div>
       <nav>{menu.map(([label,Icon])=>{const active=page===label;return <button key={label} className={active?'active':''} onClick={()=>{setPage(label);setMobile(false)}}><Icon/><span>{label}</span></button>})}</nav>
       <button className="logout" onClick={logout}><LogOut/><span>Logout</span></button>
     </aside>
-    <div className="workspace"><header className="topbar"><button className="menu-button" onClick={()=>setMobile(true)}><Menu/></button><Logo/><div className="top-actions"><button><Bell/></button><div className="admin-avatar">{initials}</div></div></header><main className="content">{render()}</main></div>
-  </div></PageErrorBoundary>;
+    <div className="workspace"><header className="topbar"><button className="menu-button" onClick={()=>setMobile(true)}><Menu/></button><Logo/><div className="top-actions"><button><Bell/></button><div className="admin-avatar">{initials}</div></div></header><main className="content"><PageErrorBoundary key={page}>{render()}</PageErrorBoundary></main></div>
+  </div>;
 }
