@@ -1,0 +1,23 @@
+services:
+  - type: web
+    name: lofa-election-api
+    runtime: node
+    buildCommand: npm install && npm run build
+    startCommand: npm start
+    healthCheckPath: /api/health
+    envVars:
+      - key: NODE_VERSION
+        value: 22
+      - key: JWT_SECRET
+        generateValue: true
+      - key: DATABASE_URL
+        fromDatabase:
+          name: lofa-election-db
+          property: connectionString
+      - key: PGSSL
+        value: "true"
+
+databases:
+  - name: lofa-election-db
+    databaseName: lofa_election
+    plan: free

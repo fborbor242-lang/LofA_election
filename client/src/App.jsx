@@ -1,0 +1,200 @@
+import { useEffect, useState } from 'react';
+import { io } from 'socket.io-client';
+import {
+  LayoutDashboard, Users, UserPlus, BriefcaseBusiness, CalendarDays, Vote,
+  Activity, Trophy, FileText, ShieldCheck, Settings, LogOut, Search,
+  Download, Plus, CheckCircle2, XCircle, Menu, X, Bell, ChevronRight,
+  TrendingUp, UserCheck, Clock3, ReceiptText, Printer
+} from 'lucide-react';
+import './index.css';
+
+const API = (import.meta.env.VITE_API_URL || '').replace(/\/$/, '');
+const menu = [
+  ['Dashboard', LayoutDashboard], ['Member Registration', Users], ['Candidate Registration', UserPlus],
+  ['Position Management', BriefcaseBusiness], ['Election Management', CalendarDays],
+  ['Election & Voting', Vote], ['Live Results', Activity], ['Final Results', Trophy],
+  ['Reports', FileText], ['Audit Logs', ShieldCheck], ['Settings', Settings],
+];
+
+function api(path, options = {}) {
+  const token = localStorage.getItem('lofa-token');
+  return fetch(`${API}${path}`, {
+    ...options,
+    headers: { 'Content-Type': 'application/json', ...(token ? { Authorization: `Bearer ${token}` } : {}), ...options.headers },
+  }).then(async r => {
+    const data = r.status === 204 ? null : await r.json();
+    if (!r.ok) throw new Error(data.error || 'Request failed');
+    return data;
+  });
+}
+
+function Logo() {
+  return <div className="brand"><div className="crest">LSA</div><div><strong>LOFA STUDENTS ASSOCIATION</strong><span>ONLINE ELECTION MANAGEMENT SYSTEM</span></div></div>;
+}
+
+function Login({ onLogin }) {
+  const [email, setEmail] = useState('admin@lofa.org');
+  const [password, setPassword] = useState('Admin@123');
+  const [error, setError] = useState('');
+  const submit = async e => {
+    e.preventDefault();
+    try {
+      const data = await api('/api/auth/login', { method: 'POST', body: JSON.stringify({ email, password }) });
+      localStorage.setItem('lofa-token', data.token);
+      localStorage.setItem('lofa-user', JSON.stringify(data.user));
+      onLogin(data.user);
+    } catch (err) { setError(err.message); }
+  };
+  return <main className="login-page"><form className="login-card" onSubmit={submit}>
+    <div className="login-logo"><div className="crest large">LSA</div><h1>LOFA STUDENTS ASSOCIATION</h1><p>ONLINE ELECTION MANAGEMENT SYSTEM</p></div>
+    <h2>Administrator Sign In</h2>
+    {error && <div className="alert error">{error}</div>}
+    <label>Email address<input type="email" value={email} onChange={e => setEmail(e.target.value)} required /></label>
+    <label>Password<input type="password" value={password} onChange={e => setPassword(e.target.value)} required /></label>
+    <button className="primary full" type="submit">Sign In</button>
+  </form></main>;
+}
+
+function Modal({ title, onClose, children }) {
+  return <div className="modal-backdrop"><div className="modal"><div className="modal-head"><h3>{title}</h3><button className="icon-button" onClick={onClose}><X /></button></div>{children}</div></div>;
+}
+
+function PageHeader({ title, subtitle, action }) {
+  return <div className="page-header"><div><h1>{title}</h1>{subtitle && <p>{subtitle}</p>}</div>{action}</div>;
+}
+
+function Dashboard({ setPage }) {
+  const [stats, setStats] = useState(null);
+  const [elections, setElections] = useState([]);
+  useEffect(() => { api('/api/dashboard').then(setStats).catch(() => {}); api('/api/elections').then(setElections).catch(() => {}); }, []);
+  const cards = stats ? [
+    ['Total Registered Members', stats.totalMembers, Users, 'blue'], ['Approved Candidates', stats.approvedCandidates, UserCheck, 'green'],
+    ['Active Elections', stats.activeElections, CalendarDays, 'blue'], ['Total Votes Cast', stats.totalVotes, Vote, 'orange'],
+    ['Voter Turnout', stats.turnout, TrendingUp, 'green'], ['Pending Approvals', stats.pendingMembers + stats.pendingCandidates, Clock3, 'orange'],
+  ] : [];
+  return <>
+    <PageHeader title="Dashboard" subtitle="Election overview and key activity" />
+    <div className="stat-grid">{cards.map(([label, value, Icon, color]) => <div className="stat-card" key={label}><div className={`stat-icon ${color}`}><Icon /></div><div><span>{label}</span><strong>{value}</strong></div></div>)}</div>
+    <div className="dashboard-grid">
+      <section className="panel"><div className="panel-title"><h3>Election Overview</h3><button className="text-button" onClick={() => setPage('Election Management')}>View all <ChevronRight /></button></div>
+        {elections.map(e => <div className="election-row" key={e.id}><div><b>{e.name}</b><span>{e.status} · {e.positions.length} positions</span></div><span className={`status ${e.status.toLower().replace(' ', '-')}`}>{e.status}</span></div>)}
+      </section>
+      <section className="panel"><div className="panel-title"><h3>Quick Navigation</h3></div><div className="quick-grid">
+        <button onClick={() => setPage('Member Registration')}><Users /><span>Members</span></button>
+        <button onClick={() => setPage('Candidate Registration')}><UserPlus /><span>Candidates</span></button>
+        <button onClick={() => setPage('Election & Voting')}><Vote /><span>Ballot</span></button>
+        <button onClick={() => setPage('Live Results')}><Activity /><span>Live Results</span></button>
+      </div></section>
+    </div>
+  </>;
+}
+
+function DataTable({ columns, rows, empty = 'No records found' }) {
+  return <div className="table-wrap"><table><thead><tr>{columns.map(c => <th key={c}>{c}</th>)}</tr></thead><tbody>
+    {rows.length ? rows.map((row, i) => <tr key={row.id || i}>{columns.map(c => <td key={c}>{row[c] ?? '—'}</td>)}</tr>) : <tr><td className="empty" colSpan={columns.length}>{empty}</td></tr>}
+  </tbody></table></div>;
+}
+
+function Members() {
+  const [rows, setRows] = useState([]), [q, setQ] = useState(''), [open, setOpen] = useState(false);
+  const load = () => api(`/api/members?q=${encodeURIComponent(q)}`).then(setRows).catch(() => {});
+  useEffect(load, []);
+  const [form, setForm] = useState({ name: '', membershipId: '', gender: '', phone: '', email: '', county: '', district: '', institution: '', course: '', year: '', status: 'Pending' });
+  const submit = e => { e.preventDefault(); api('/api/members', { method: 'POST', body: JSON.stringify(form) }).then(() => { setOpen(false); load(); }).catch(err => alert(err.message)); };
+  const updateStatus = (row, status) => api(`/api/members/${row.id}`, { method: 'PUT', body: JSON.stringify({ status }) }).then(load);
+  return <>
+    <PageHeader title="Member Registration" subtitle="Register and manage association members" action={<button className="primary" onClick={() => setOpen(true)}><Plus /> Register Member</button>} />
+    <section className="panel"><div className="toolbar"><div className="search-box"><Search /><input value={q} onChange={e => setQ(e.target.value)} onKeyDown={e => e.key === 'Enter' && load()} placeholder="Search name, ID or county" /><button onClick={load}>Search</button></div><button className="secondary"><Download /> Export</button></div>
+      <DataTable columns={['name', 'membershipId', 'county', 'institution', 'status']} rows={rows.map(r => ({ ...r, status: <span className={`badge ${r.status.toLower()}`}>{r.status}</span>, name: r.name }))} />
+    </section>
+    {open && <Modal title="Register New Member" onClose={() => setOpen(false)}><form className="form-grid" onSubmit={submit}>
+      {[['name','Full name'],['membershipId','Membership ID (optional)'],['phone','Phone number'],['email','Email address'],['county','County'],['district','District'],['institution','Institution'],['course','Course of study'],['year','Year of study']].map(([key,label]) => <label key={key}>{label}<input value={form[key]} onChange={e => setForm({...form,[key]:e.target.value})} required={key !== 'membershipId'} /></label>)}
+      <label>Gender<select value={form.gender} onChange={e => setForm({...form,gender:e.target.value})}><option value="">Select</option><option>Male</option><option>Female</option></select></label>
+      <div className="form-actions"><button type="button" className="secondary" onClick={() => setOpen(false)}>Cancel</button><button className="primary" type="submit">Register Member</button></div>
+    </form></Modal>}
+  </>;
+}
+
+function Candidates() {
+  const [rows,setRows]=useState([]), [positions,setPositions]=useState([]), [open,setOpen]=useState(false);
+  const [form,setForm]=useState({name:'',membershipId:'',positionId:'',phone:'',email:'',biography:'',manifesto:''});
+  const load=()=>Promise.all([api('/api/candidates'),api('/api/positions')]).then(([c,p])=>{setRows(c);setPositions(p)}).catch(()=>{});
+  useEffect(load,[]);
+  const submit=e=>{e.preventDefault();api('/api/candidates',{method:'POST',body:JSON.stringify({...form,positionId:Number(form.positionId)})}).then(()=>{setOpen(false);load()}).catch(err=>alert(err.message));};
+  const setStatus=(row,status)=>api(`/api/candidates/${row.id}`,{method:'PUT',body:JSON.stringify({status})}).then(load);
+  return <>
+    <PageHeader title="Candidate Registration" subtitle="Nominate and approve candidates" action={<button className="primary" onClick={()=>setOpen(true)}><Plus/> Add Candidate</button>} />
+    <section className="panel"><DataTable columns={['name','membershipId','position','status','actions']} rows={rows.map(r=>({...r,status:<span className={`badge ${r.status.toLower()}`}>{r.status}</span>,actions:<div className="row-actions">{r.status!=='Approved'&&<button title="Approve" onClick={()=>setStatus(r,'Approved')}><CheckCircle2/></button>}<button title="Reject" onClick={()=>setStatus(r,'Rejected')}><XCircle/></button></div>}))} /></section>
+    {open&&<Modal title="Candidate Nomination" onClose={()=>setOpen(false)}><form className="form-grid" onSubmit={submit}>
+      <label>Candidate full name<input value={form.name} onChange={e=>setForm({...form,name:e.target.value})} required/></label>
+      <label>Membership ID<input value={form.membershipId} onChange={e=>setForm({...form,membershipId:e.target.value})} required/></label>
+      <label>Position<select value={form.positionId} onChange={e=>setForm({...form,positionId:e.target.value})} required><option value="">Select position</option>{positions.map(p=><option value={p.id} key={p.id}>{p.name}</option>)}</select></label>
+      <label>Phone<input value={form.phone} onChange={e=>setForm({...form,phone:e.target.value})}/></label>
+      <label>Email<input type="email" value={form.email} onChange={e=>setForm({...form,email:e.target.value})}/></label>
+      <label className="span-2">Biography<textarea value={form.biography} onChange={e=>setForm({...form,biography:e.target.value})}/></label>
+      <label className="span-2">Manifesto<textarea value={form.manifesto} onChange={e=>setForm({...form,manifesto:e.target.value})}/></label>
+      <div className="form-actions"><button type="button" className="secondary" onClick={()=>setOpen(false)}>Cancel</button><button className="primary">Submit Nomination</button></div>
+    </form></Modal>}
+  </>;
+}
+
+function Positions() {
+  const [rows,setRows]=useState([]),[open,setOpen]=useState(false),[name,setName]=useState('');
+  const load=()=>api('/api/positions').then(setRows).catch(()=>{}); useEffect(load,[]);
+  const submit=e=>{e.preventDefault();api('/api/positions',{method:'POST',body:JSON.stringify({name,order:rows.length+1})}).then(()=>{setOpen(false);setName('');load()})};
+  return <><PageHeader title="Position Management" subtitle="Configure electoral positions and display order" action={<button className="primary" onClick={()=>setOpen(true)}><Plus/> Add Position</button>}/><section className="panel"><DataTable columns={['order','name','selection','status']} rows={rows.map(r=>({order:r.order,name:r.name,selection:r.selection,status:<span className="badge approved">{r.status}</span>}))}/></section>{open&&<Modal title="Create Position" onClose={()=>setOpen(false)}><form className="form-grid" onSubmit={submit}><label className="span-2">Position title<input value={name} onChange={e=>setName(e.target.value)} required/></label><div className="form-actions"><button type="button" className="secondary" onClick={()=>setOpen(false)}>Cancel</button><button className="primary">Create Position</button></div></form></Modal>}</>;
+}
+
+function Elections() {
+  const [rows,setRows]=useState([]),[open,setOpen]=useState(false),[form,setForm]=useState({name:'',startDate:'',endDate:''});
+  const load=()=>api('/api/elections').then(setRows).catch(()=>{});useEffect(load,[]);
+  const submit=e=>{e.preventDefault();api('/api/elections',{method:'POST',body:JSON.stringify(form)}).then(()=>{setOpen(false);load()})};
+  const changeStatus=(e,status)=>api(`/api/elections/${e.id}`,{method:'PUT',body:JSON.stringify({status})}).then(load);
+  return <><PageHeader title="Election Management" subtitle="Create, activate and monitor elections" action={<button className="primary" onClick={()=>setOpen(true)}><Plus/> Create Election</button>}/><section className="panel"><DataTable columns={['name','status','startDate','endDate','actions']} rows={rows.map(r=>({...r,status:<span className={`status ${r.status.toLower().replace(' ','-')}`}>{r.status}</span>,actions:<div className="row-actions">{r.status==='Draft'&&<button onClick={()=>changeStatus(r,'Upcoming')}>Activate</button>}{r.status==='Upcoming'&&<button onClick={()=>changeStatus(r,'Open')}>Open Voting</button>}{r.status==='Open'&&<button onClick={()=>changeStatus(r,'Closed')}>Close Voting</button>}</div>}))}/></section>{open&&<Modal title="Create Election" onClose={()=>setOpen(false)}><form className="form-grid" onSubmit={submit}><label className="span-2">Election name<input value={form.name} onChange={e=>setForm({...form,name:e.target.value})} required/></label><label>Start date & time<input type="datetime-local" value={form.startDate} onChange={e=>setForm({...form,startDate:e.target.value})} required/></label><label>Closing date & time<input type="datetime-local" value={form.endDate} onChange={e=>setForm({...form,endDate:e.target.value})} required/></label><div className="form-actions"><button type="button" className="secondary" onClick={()=>setOpen(false)}>Cancel</button><button className="primary">Create Election</button></div></form></Modal>}</>;
+}
+
+function Ballot() {
+  const [ballot,setBallot]=useState(null),[selections,setSelections]=useState({}),[step,setStep]=useState('ballot'),[receipt,setReceipt]=useState('');
+  useEffect(()=>api('/api/elections').then(es=>es.find(e=>e.status==='Open')&&api(`/api/voting/ballot/${es.find(e=>e.status==='Open').id}`).then(setBallot)).catch(()=>{}),[]);
+  const submit=async()=>{try{const data=await api('/api/voting/submit',{method:'POST',body:JSON.stringify({electionId:ballot.election.id,selections})});setReceipt(data.receipt);setStep('success')}catch(e){alert(e.message)}};
+  if(!ballot) return <><PageHeader title="Election & Voting" subtitle="Secure member ballot"/><section className="panel empty-state"><Vote/><h3>No open election</h3><p>Voting will appear here when an election is open.</p></section></>;
+  if(step==='success') return <><PageHeader title="Election & Voting" subtitle="Submission confirmed"/><section className="panel success-state"><CheckCircle2/><h2>Your ballot was submitted successfully</h2><p>Confirmation receipt</p><b>{receipt}</b></section></>;
+  return <><PageHeader title="Election & Voting" subtitle={ballot.election.name}/><div className="ballot-progress"><span>Voting progress</span><b>{Object.keys(selections).length} of {ballot.positions.length} positions completed</b></div><div className="progress-track"><div style={{width:`${Object.keys(selections).length/ballot.positions.length*100}%`}}/></div>{step==='ballot'?<>
+    {ballot.positions.map((p,i)=><section className="panel ballot-position" key={p.id}><div className="position-title"><span>{i+1}</span><h3>{p.name}</h3></div><div className="candidate-grid">{p.candidates.map(c=><label className={`candidate-card ${selections[p.id]===c.id?'selected':''}`} key={c.id}><input type="radio" name={`position-${p.id}`} checked={selections[p.id]===c.id} onChange={()=>setSelections({...selections,[p.id]:c.id})}/><div className="candidate-avatar">{c.name.split(' ').map(x=>x[0]).join('').slice(0,2)}</div><div><b>{c.name}</b><span>{c.biography||'Candidate for '+p.name}</span></div></label>)}</div></section>)}
+    <button className="primary review" onClick={()=>setStep('review')}>Review My Selections</button>
+  </>:<section className="panel review-panel"><h2>Review your selections</h2>{ballot.positions.map(p=><div className="review-row" key={p.id}><b>{p.name}</b><span>{p.candidates.find(c=>c.id===selections[p.id])?.name||'Not selected'}</span></div>)}<div className="form-actions"><button className="secondary" onClick={()=>setStep('ballot')}>Go Back</button><button className="primary" onClick={submit}>Submit Final Ballot</button></div></section>}</>;
+}
+
+function Results({ final=false }) {
+  const [data,setData]=useState(null),[refresh,setRefresh]=useState(0);
+  useEffect(()=>{api('/api/elections').then(es=>{const e=es.find(x=>x.status==='Open'||x.status==='Closed')||es[0];if(e) api(`${final?'/api/results/final':'/api/results/live'}/${e.id}`).then(setData).catch(()=>setData(null));}).catch(()=>{})},[final,refresh]);
+  useEffect(()=>{if(final)return;const socket=io(API||window.location.origin);socket.on('results-update',()=>setRefresh(x=>x+1));return()=>socket.disconnect()},[final]);
+  if(!data) return <><PageHeader title={final?'Final Results':'Live Results'} subtitle={final?'Certified election results':'Current election tally'} /><section className="panel empty-state"><Trophy/><h3>{final?'Final results are awaiting publication':'Results unavailable'}</h3></section></>;
+  return <><PageHeader title={final?'Final Results':'Live Results'} subtitle={data.election.name} action={final&&<div className="report-actions"><button className="secondary" onClick={()=>window.print()}><Printer/> Print</button><button className="primary"><Download/> Download Final Results PDF</button></div>}/><div className="summary-strip"><div><span>Total eligible voters</span><b>{data.eligibleVoters}</b></div><div><span>Ballots submitted</span><b>{data.ballotsSubmitted}</b></div><div><span>Voter turnout</span><b>{data.turnout}%</b></div></div>
+    {data.positions.map(p=>{const sorted=[...p.candidates].sort((a,b)=>b.votes-a.votes);return <section className="panel result-position" key={p.id}><div className="result-position-head"><h3>{p.name}</h3><span>{p.totalVotes} valid votes</span></div>{sorted.map((c,i)=><div className="result-row" key={c.id}><div className="rank">{i+1}</div><div className="candidate-avatar small">{c.name.split(' ').map(x=>x[0]).join('').slice(0,2)}</div><div className="result-info"><div><b>{c.name}</b>{i===0&&!p.tied&&<span className="winner">WINNER</span>}{p.tied&&i===0&&<span className="winner tied">TIED</span>}<strong>{c.votes} votes · {c.percentage}%</strong></div><div className="result-track"><div className={i===0?'winner-bar':i===1?'blue-bar':'orange-bar'} style={{width:`${c.percentage}%`}}/></div></div></div>)}<div className="margin">{p.tied?'Tied — committee tie-resolution required':`Winning margin: ${p.margin} vote${p.margin===1?'':'s'}`}</div></section>})}</>;
+}
+
+function GenericPage({ name }) {
+  const [rows,setRows]=useState([]);
+  useEffect(()=>{api(name==='Audit Logs'?'/api/audit':`/api/reports/${name.toLower().replaceAll(' ','-')}`).then(d=>setRows(Array.isArray(d)?d:d.audit||[])).catch(()=>{});},[name]);
+  const titles={Reports:['Election Reports','Generate official PDF, Excel and printed reports'], 'Audit Logs':['Audit Logs','Tamper-evident administrative activity'],Settings:['Settings','Election system configuration']};
+  return <><PageHeader title={titles[name]?.[0]||name} subtitle={titles[name]?.[1]} action={name==='Reports'?<button className="primary"><Download/> Generate Report</button>:null}/><section className="panel">
+    {name==='Reports'?<div className="report-grid">{['Member registration','Approved candidates','Election participation','Live election','Final election results','Candidate performance','Position-by-position results','Voter turnout','Election audit'].map(r=><button key={r}><FileText/><span><b>{r}</b><small>PDF · Excel · Print</small></span><ChevronRight/></button>)}</div>:name==='Settings'?<div className="settings-grid"><label>Association name<input value="LOFA STUDENTS ASSOCIATION" readOnly/></label><label>Live results visibility<select><option>Committee and public</option><option>Committee only</option></select></label><label>Default position selection<select><option>One candidate per position</option><option>Multiple candidates per position</option></select></label><button className="primary">Save Settings</button></div>:<DataTable columns={['time','actor','action','type']} rows={rows}/>}
+  </section></>;
+}
+
+export default function App() {
+  const [user,setUser]=useState(()=>JSON.parse(localStorage.getItem('lofa-user')||'null'));
+  const [page,setPage]=useState('Dashboard'),[mobile,setMobile]=useState(false);
+  const logout=()=>{localStorage.removeItem('lofa-token');localStorage.removeItem('lofa-user');setUser(null)};
+  if(!user) return <Login onLogin={setUser}/>;
+  const render=()=>{switch(page){case'Dashboard':return<Dashboard setPage={setPage}/>;case'Member Registration':return<Members/>;case'Candidate Registration':return<Candidates/>;case'Position Management':return<Positions/>;case'Election Management':return<Elections/>;case'Election & Voting':return<Ballot/>;case'Live Results':return<Results/>;case'Final Results':return<Results final/>;default:return<GenericPage name={page}/>}};
+  return <div className="app-shell">
+    {mobile&&<button className="mobile-overlay" onClick={()=>setMobile(false)} />}
+    <aside className={mobile?'sidebar open':'sidebar'}><div className="sidebar-brand"><div className="crest">LSA</div><div><strong>LOFA STUDENTS</strong><span>ASSOCIATION</span></div><button className="mobile-close" onClick={()=>setMobile(false)}><X/></button></div>
+      <nav>{menu.map(([label,Icon])=>{const active=page===label;return <button key={label} className={active?'active':''} onClick={()=>{setPage(label);setMobile(false)}}><Icon/><span>{label}</span></button>})}</nav>
+      <button className="logout" onClick={logout}><LogOut/><span>Logout</span></button>
+    </aside>
+    <div className="workspace"><header className="topbar"><button className="menu-button" onClick={()=>setMobile(true)}><Menu/></button><Logo/><div className="top-actions"><button><Bell/></button><div className="admin-avatar">{user.name.split(' ').map(x=>x[0]).join('').slice(0,2)}</div></div></header><main className="content">{render()}</main></div>
+  </div>;
+}
