@@ -22,11 +22,11 @@
   .public-menu-button{display:grid;place-items:center;width:42px;height:42px;border:1px solid var(--border);border-radius:7px;background:white;color:var(--header)}
   .public-menu-button svg{width:22px;height:22px}
   .public-nav nav{display:none}
-  .public-nav nav.public-nav-open{display:flex;position:fixed;z-index:50;top:68px;left:0;right:0;width:100%;max-height:calc(100vh - 68px);overflow-y:auto;background:white;border-bottom:1px solid var(--border);box-shadow:0 12px 24px rgba(16,34,74,.14);padding:10px 14px 16px;flex-direction:column;align-items:stretch;gap:4px}
+  .public-nav nav.public-nav-open{display:grid;position:fixed;z-index:50;top:68px;left:0;right:0;width:100%;height:auto;max-height:calc(100vh - 68px);overflow-y:auto;background:white;border-bottom:1px solid var(--border);box-shadow:0 12px 24px rgba(16,34,74,.14);padding:10px 14px 16px;grid-template-columns:1fr 1fr;align-content:start;align-items:stretch;gap:6px}
   .public-nav nav.public-nav-open a{display:flex;align-items:center;min-height:44px;padding:0 12px;border-radius:6px;color:var(--text)}
   .public-nav nav.public-nav-open a.active:not(.public-login){background:#eaf2ff;color:var(--blue)}
   .public-nav nav.public-nav-open a.active:not(.public-login)::after{display:none}
-  .public-nav nav.public-nav-open a.public-login{justify-content:center;margin-top:6px;background:var(--blue);color:white}
+  .public-nav nav.public-nav-open a.public-login{grid-column:1 / -1;justify-content:center;margin-top:2px;background:var(--blue);color:white}
   .public-home{min-height:calc(100vh - 68px)}
   .public-page{padding:14px}
   .public-page .page-header{width:100%;margin-bottom:12px}
