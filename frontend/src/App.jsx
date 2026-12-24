@@ -122,7 +122,7 @@ function DataTable({ columns, rows, empty = 'No records found' }) {
 function Members() {
   const [rows, setRows] = useState([]), [q, setQ] = useState(''), [open, setOpen] = useState(false);
   const load = () => api(`/api/members?q=${encodeURIComponent(q)}`).then(data => setRows(Array.isArray(data) ? data : [])).catch(() => setRows([]));
-  useEffect(load, []);
+  useEffect(() => { load(); }, []);
   const [form, setForm] = useState({ name: '', membershipId: '', gender: '', phone: '', email: '', county: '', district: '', institution: '', course: '', year: '', status: 'Pending' });
   const submit = e => { e.preventDefault(); api('/api/members', { method: 'POST', body: JSON.stringify(form) }).then(() => { setOpen(false); load(); }).catch(err => alert(err.message)); };
   const updateStatus = (row, status) => api(`/api/members/${row.id}`, { method: 'PUT', body: JSON.stringify({ status }) }).then(load);
@@ -143,7 +143,7 @@ function Candidates() {
   const [rows,setRows]=useState([]), [positions,setPositions]=useState([]), [open,setOpen]=useState(false);
   const [form,setForm]=useState({name:'',membershipId:'',positionId:'',phone:'',email:'',biography:'',manifesto:''});
   const load=()=>Promise.all([api('/api/candidates'),api('/api/positions')]).then(([c,p])=>{setRows(Array.isArray(c)?c:[]);setPositions(Array.isArray(p)?p:[])}).catch(()=>{setRows([]);setPositions([])});
-  useEffect(load,[]);
+  useEffect(() => { load(); }, []);
   const submit=e=>{e.preventDefault();api('/api/candidates',{method:'POST',body:JSON.stringify({...form,positionId:Number(form.positionId)})}).then(()=>{setOpen(false);load()}).catch(err=>alert(err.message));};
   const setStatus=(row,status)=>api(`/api/candidates/${row.id}`,{method:'PUT',body:JSON.stringify({status})}).then(load);
   return <>
@@ -164,14 +164,14 @@ function Candidates() {
 
 function Positions() {
   const [rows,setRows]=useState([]),[open,setOpen]=useState(false),[name,setName]=useState('');
-  const load=()=>api('/api/positions').then(data=>setRows(Array.isArray(data)?data:[])).catch(()=>setRows([])); useEffect(load,[]);
+  const load=()=>api('/api/positions').then(data=>setRows(Array.isArray(data)?data:[])).catch(()=>setRows([])); useEffect(() => { load(); }, []);
   const submit=e=>{e.preventDefault();api('/api/positions',{method:'POST',body:JSON.stringify({name,order:rows.length+1})}).then(()=>{setOpen(false);setName('');load()})};
   return <><PageHeader title="Position Management" subtitle="Configure electoral positions and display order" action={<button className="primary" onClick={()=>setOpen(true)}><Plus/> Add Position</button>}/><section className="panel"><DataTable columns={['order','name','selection','status']} rows={rows.map(r=>({order:r.order,name:r.name,selection:r.selection,status:<span className="badge approved">{r.status}</span>}))}/></section>{open&&<Modal title="Create Position" onClose={()=>setOpen(false)}><form className="form-grid" onSubmit={submit}><label className="span-2">Position title<input value={name} onChange={e=>setName(e.target.value)} required/></label><div className="form-actions"><button type="button" className="secondary" onClick={()=>setOpen(false)}>Cancel</button><button className="primary">Create Position</button></div></form></Modal>}</>;
 }
 
 function Elections() {
   const [rows,setRows]=useState([]),[open,setOpen]=useState(false),[form,setForm]=useState({name:'',startDate:'',endDate:''});
-  const load=()=>api('/api/elections').then(data=>setRows(Array.isArray(data)?data:[])).catch(()=>setRows([]));useEffect(load,[]);
+  const load=()=>api('/api/elections').then(data=>setRows(Array.isArray(data)?data:[])).catch(()=>setRows([]));useEffect(() => { load(); }, []);
   const submit=e=>{e.preventDefault();api('/api/elections',{method:'POST',body:JSON.stringify(form)}).then(()=>{setOpen(false);load()})};
   const changeStatus=(e,status)=>api(`/api/elections/${e.id}`,{method:'PUT',body:JSON.stringify({status})}).then(load);
   return <><PageHeader title="Election Management" subtitle="Create, activate and monitor elections" action={<button className="primary" onClick={()=>setOpen(true)}><Plus/> Create Election</button>}/><section className="panel"><DataTable columns={['name','status','startDate','endDate','actions']} rows={rows.map(r=>({...r,status:<span className={`status ${statusClass(r.status)}`}>{safeText(r.status)}</span>,actions:<div className="row-actions">{r.status==='Draft'&&<button onClick={()=>changeStatus(r,'Upcoming')}>Activate</button>}{r.status==='Upcoming'&&<button onClick={()=>changeStatus(r,'Open')}>Open Voting</button>}{r.status==='Open'&&<button onClick={()=>changeStatus(r,'Closed')}>Close Voting</button>}</div>}))}/></section>{open&&<Modal title="Create Election" onClose={()=>setOpen(false)}><form className="form-grid" onSubmit={submit}><label className="span-2">Election name<input value={form.name} onChange={e=>setForm({...form,name:e.target.value})} required/></label><label>Start date & time<input type="datetime-local" value={form.startDate} onChange={e=>setForm({...form,startDate:e.target.value})} required/></label><label>Closing date & time<input type="datetime-local" value={form.endDate} onChange={e=>setForm({...form,endDate:e.target.value})} required/></label><div className="form-actions"><button type="button" className="secondary" onClick={()=>setOpen(false)}>Cancel</button><button className="primary">Create Election</button></div></form></Modal>}</>;
@@ -179,11 +179,13 @@ function Elections() {
 
 function Ballot() {
   const [ballot,setBallot]=useState(null),[selections,setSelections]=useState({}),[step,setStep]=useState('ballot'),[receipt,setReceipt]=useState('');
-  useEffect(()=>api('/api/elections').then(es=>{
-    if (!Array.isArray(es)) return;
-    const openElection=es.find(e=>e?.status==='Open');
-    if(openElection?.id) api(`/api/voting/ballot/${openElection.id}`).then(data=>setBallot(data&&typeof data==='object'?data:null)).catch(()=>setBallot(null));
-  }).catch(()=>setBallot(null)),[]);
+  useEffect(()=>{
+    api('/api/elections').then(es=>{
+      if (!Array.isArray(es)) return;
+      const openElection=es.find(e=>e?.status==='Open');
+      if(openElection?.id) api(`/api/voting/ballot/${openElection.id}`).then(data=>setBallot(data&&typeof data==='object'?data:null)).catch(()=>setBallot(null));
+    }).catch(()=>setBallot(null));
+  },[]);
   const submit=async()=>{try{const data=await api('/api/voting/submit',{method:'POST',body:JSON.stringify({electionId:ballot.election.id,selections})});setReceipt(data.receipt);setStep('success')}catch(e){alert(e.message)}};
   if(!ballot) return <><PageHeader title="Election & Voting" subtitle="Secure member ballot"/><section className="panel empty-state"><Vote/><h3>No open election</h3><p>Voting will appear here when an election is open.</p></section></>;
   if(step==='success') return <><PageHeader title="Election & Voting" subtitle="Submission confirmed"/><section className="panel success-state"><CheckCircle2/><h2>Your ballot was submitted successfully</h2><p>Confirmation receipt</p><b>{receipt}</b></section></>;
