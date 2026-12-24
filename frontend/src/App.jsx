@@ -8,7 +8,7 @@ import {
 } from 'lucide-react';
 import './index.css';
 
-const API = '';
+const API = import.meta.env.VITE_API_URL || (import.meta.env.PROD ? 'https://lofa-election.onrender.com' : '');
 const safeText = value => typeof value === 'string' || typeof value === 'number' ? String(value) : '';
 const statusClass = value => safeText(value).toLowerCase().replaceAll(' ', '-');
 const menu = [
@@ -150,20 +150,59 @@ function DataTable({ columns, rows, empty = 'No records found' }) {
 
 function Members() {
   const [rows, setRows] = useState([]), [q, setQ] = useState(''), [open, setOpen] = useState(false);
+  const [editing, setEditing] = useState(null), [error, setError] = useState('');
+  const [submitting, setSubmitting] = useState(false);
+  const emptyForm={ name:'', membershipId:'', gender:'', phone:'', email:'', county:'', district:'', institution:'', course:'', year:'', status:'Pending' };
   const load = () => api(`/api/members?q=${encodeURIComponent(q)}`).then(data => setRows(Array.isArray(data) ? data : [])).catch(() => setRows([]));
   useEffect(() => { load(); }, []);
-  const [form, setForm] = useState({ name: '', membershipId: '', gender: '', phone: '', email: '', county: '', district: '', institution: '', course: '', year: '', status: 'Pending' });
-  const submit = e => { e.preventDefault(); api('/api/members', { method: 'POST', body: JSON.stringify(form) }).then(() => { setOpen(false); load(); }).catch(err => alert(err.message)); };
-  const updateStatus = (row, status) => api(`/api/members/${row.id}`, { method: 'PUT', body: JSON.stringify({ status }) }).then(load);
+  const [form, setForm] = useState(emptyForm);
+  const submit = e => {
+    e.preventDefault();
+    setError('');
+    setSubmitting(true);
+    const request=editing
+      ? api(`/api/members/${editing.id}`,{method:'PUT',body:JSON.stringify(form)})
+      : api('/api/members',{method:'POST',body:JSON.stringify(form)});
+    request.then(()=>{setOpen(false);setEditing(null);setForm(emptyForm);load();})
+      .catch(err=>setError(err.message))
+      .finally(()=>setSubmitting(false));
+  };
+  const editMember=row=>{
+    setEditing(row);
+    setForm({
+      name:safeText(row.name),membershipId:safeText(row.membershipId),gender:safeText(row.gender),
+      phone:safeText(row.phone),email:safeText(row.email),county:safeText(row.county),
+      district:safeText(row.district),institution:safeText(row.institution),
+      course:safeText(row.course),year:safeText(row.year),status:safeText(row.status)||'Pending'
+    });
+    setError('');
+    setOpen(true);
+  };
+  const closeModal=()=>{setOpen(false);setEditing(null);setForm(emptyForm);setError('');};
+  const updateStatus=(row,status)=>{
+    api(`/api/members/${row.id}`,{method:'PUT',body:JSON.stringify({status})})
+      .then(load).catch(err=>alert(err.message));
+  };
   return <>
     <PageHeader title="Member Registration" subtitle="Register and manage association members" action={<button className="primary" onClick={() => setOpen(true)}><Plus /> Register Member</button>} />
     <section className="panel"><div className="toolbar"><div className="search-box"><Search /><input value={q} onChange={e => setQ(e.target.value)} onKeyDown={e => e.key === 'Enter' && load()} placeholder="Search name, ID or county" /><button onClick={load}>Search</button></div><button className="secondary"><Download /> Export</button></div>
-      <DataTable columns={['name', 'membershipId', 'county', 'institution', 'status']} rows={rows.map(r => ({ ...r, status: <span className={`badge ${statusClass(r.status)}`}>{safeText(r.status)}</span>, name: r.name }))} />
+      <DataTable columns={['name','membershipId','county','institution','status','actions']} rows={rows.map(r=>({
+        ...r,
+        status:<span className={`badge ${statusClass(r.status)}`}>{safeText(r.status)}</span>,
+        actions:<div className="row-actions">
+          <button title="Edit member" onClick={()=>editMember(r)}>Edit</button>
+          {r.status==='Deactivated'
+            ? <button title="Reactivate member" onClick={()=>updateStatus(r,'Approved')}>Reactivate</button>
+            : <button title="Deactivate member" onClick={()=>{if(window.confirm(`Deactivate ${safeText(r.name)}?`))updateStatus(r,'Deactivated');}}>Deactivate</button>}
+        </div>
+      }))} />
     </section>
-    {open && <Modal title="Register New Member" onClose={() => setOpen(false)}><form className="form-grid" onSubmit={submit}>
+    {open && <Modal title={editing?'Edit Member':'Register New Member'} onClose={closeModal}><form className="form-grid" onSubmit={submit}>
+      {error&&<div className="alert error span-2">{error}</div>}
       {[['name','Full name'],['membershipId','Membership ID (optional)'],['phone','Phone number'],['email','Email address'],['county','County'],['district','District'],['institution','Institution'],['course','Course of study'],['year','Year of study']].map(([key,label]) => <label key={key}>{label}<input value={form[key]} onChange={e => setForm({...form,[key]:e.target.value})} required={key !== 'membershipId'} /></label>)}
       <label>Gender<select value={form.gender} onChange={e => setForm({...form,gender:e.target.value})}><option value="">Select</option><option>Male</option><option>Female</option></select></label>
-      <div className="form-actions"><button type="button" className="secondary" onClick={() => setOpen(false)}>Cancel</button><button className="primary" type="submit">Register Member</button></div>
+      {editing&&<label>Status<select value={form.status} onChange={e=>setForm({...form,status:e.target.value})}><option>Pending</option><option>Approved</option><option>Rejected</option><option>Deactivated</option></select></label>}
+      <div className="form-actions"><button type="button" className="secondary" onClick={closeModal}>Cancel</button><button className="primary" type="submit" disabled={submitting}>{submitting?(editing?'Saving...':'Registering...'):(editing?'Save Changes':'Register Member')}</button></div>
     </form></Modal>}
   </>;
 }

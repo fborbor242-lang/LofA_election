@@ -431,6 +431,9 @@ app.get('/api/members', auth(['admin', 'superadmin', 'committee']), (req, res) =
   res.json(state.members.filter(m => !q || [m.name, m.membershipId, m.email, m.county].some(v => String(v || '').toLowerCase().includes(q))));
 });
 app.post('/api/members', auth(['admin', 'superadmin']), (req, res) => {
+  const required = ['name', 'phone', 'email', 'gender', 'county', 'institution'];
+  const missing = required.filter(field => !String(req.body[field] || '').trim());
+  if (missing.length) return res.status(400).json({ error: `Missing required fields: ${missing.join(', ')}` });
   const seq = state.members.length + 1;
   const member = { id: seq, ...req.body, membershipId: req.body.membershipId || `LSA-2026-${String(seq).padStart(3, '0')}`, status: req.body.status || 'Pending', registrationDate: req.body.registrationDate || now().slice(0, 10) };
   if (state.members.some(m => String(m.membershipId).toLowerCase() === String(member.membershipId).toLowerCase()) || state.members.some(m => String(m.email || '').toLowerCase() === String(member.email || '').toLowerCase())) return res.status(409).json({ error: 'Duplicate member ID or email' });
@@ -442,6 +445,12 @@ app.post('/api/members', auth(['admin', 'superadmin']), (req, res) => {
 app.put('/api/members/:id', auth(['admin', 'superadmin']), (req, res) => {
   const i = state.members.findIndex(m => m.id === Number(req.params.id));
   if (i < 0) return res.status(404).json({ error: 'Member not found' });
+  if (req.body.email && state.members.some((member, index) => index !== i && String(member.email || '').toLowerCase() === String(req.body.email).toLowerCase())) {
+    return res.status(409).json({ error: 'Duplicate email address' });
+  }
+  if (req.body.membershipId && state.members.some((member, index) => index !== i && String(member.membershipId || '').toLowerCase() === String(req.body.membershipId).toLowerCase())) {
+    return res.status(409).json({ error: 'Duplicate membership ID' });
+  }
   const previousStatus = state.members[i].status;
   state.members[i] = { ...state.members[i], ...req.body };
   if (state.members[i].status === 'Approved' && !state.members[i].membershipId) {
