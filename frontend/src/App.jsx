@@ -55,9 +55,11 @@ function Logo() {
 }
 
 function Login({ onLogin }) {
-  const [email, setEmail] = useState('admin@lofa.org');
-  const [password, setPassword] = useState('Admin@123');
+  const [email, setEmail] = useState('');
+  const [password, setPassword] = useState('');
   const [error, setError] = useState('');
+  const [activate,setActivate]=useState(false);
+  const [activation,setActivation]=useState({membershipId:'',email:'',password:''});
   const submit = async e => {
     e.preventDefault();
     try {
@@ -67,24 +69,39 @@ function Login({ onLogin }) {
       sessionStorage.setItem('lofa-token', data.token);
       sessionStorage.setItem('lofa-user', JSON.stringify(data.user));
       if (data.user.role === 'member' || data.user.role === 'candidate') {
+        localStorage.setItem('lofa-member-token', data.token);
+        localStorage.setItem('lofa-member-user', JSON.stringify(data.user));
         window.location.assign('/member');
         return;
       }
-      if (data.user.role === 'committee') {
-        window.location.assign('/admin');
-        return;
-      }
-      onLogin(data.user);
+      window.location.assign('/admin');
     } catch (err) { setError(err.message); }
   };
-  return <main className="login-page"><form className="login-card" onSubmit={submit}>
+  const activateAccount=async e=>{
+    e.preventDefault();
+    try{
+      await api('/api/auth/activate',{method:'POST',body:JSON.stringify(activation)});
+      setActivate(false);
+      setError('Account activated. Sign in with your Membership ID or email.');
+    }catch(err){setError(err.message);}
+  };
+  return <><PublicBrand/><main className="login-page public-login-page"><form className="login-card" onSubmit={activate?activateAccount:submit}>
     <div className="login-logo"><div className="crest large">LSA</div><h1>LOFA STUDENTS ASSOCIATION</h1><p>ONLINE ELECTION MANAGEMENT SYSTEM</p></div>
-    <h2>Administrator Sign In</h2>
-    {error && <div className="alert error">{error}</div>}
-    <label>Email address<input type="email" value={email} onChange={e => setEmail(e.target.value)} required /></label>
-    <label>Password<input type="password" value={password} onChange={e => setPassword(e.target.value)} required /></label>
-    <button className="primary full" type="submit">Sign In</button>
-  </form></main>;
+    <h2>{activate?'Activate Member Account':'Election System Login'}</h2>
+    {error && <div className={error.startsWith('Account activated')?'status-result':'alert error'}>{error}</div>}
+    {activate?<>
+      <label>Membership ID<input value={activation.membershipId} onChange={e=>setActivation({...activation,membershipId:e.target.value})} required /></label>
+      <label>Email address<input type="email" value={activation.email} onChange={e=>setActivation({...activation,email:e.target.value})} /></label>
+      <label>Create password<input type="password" value={activation.password} onChange={e=>setActivation({...activation,password:e.target.value})} required minLength={8} /></label>
+      <button className="primary full" type="submit">Activate Account</button>
+      <button type="button" className="text-button member-activate" onClick={()=>setActivate(false)}>Back to login</button>
+    </>:<>
+      <label>Email address or Membership ID<input value={email} onChange={e=>setEmail(e.target.value)} required /></label>
+      <label>Password<input type="password" value={password} onChange={e=>setPassword(e.target.value)} required /></label>
+      <button className="primary full" type="submit">Sign In</button>
+      <button type="button" className="text-button member-activate" onClick={()=>setActivate(true)}>Activate member account</button>
+    </>}
+  </form></main><PublicFooter/></>;
 }
 
 function Modal({ title, onClose, children }) {
@@ -293,7 +310,7 @@ class PageErrorBoundary extends Component {
 }
 
 function PublicBrand() {
-  return <header className="public-nav"><a className="public-brand" href="/"><div className="crest">LSA</div><div><strong>LOFA STUDENTS ASSOCIATION</strong><span>ONLINE ELECTION MANAGEMENT SYSTEM</span></div></a><nav><a href="/public/candidates">Candidates</a><a href="/public/timetable">Timetable</a><a href="/public/register">Register</a><a href="/public/status">Check Status</a><a href="/member" className="public-login">Member Login</a></nav></header>;
+  return <header className="public-nav"><a className="public-brand" href="/"><div className="crest">LSA</div><div><strong>LOFA STUDENTS ASSOCIATION</strong><span>ONLINE ELECTION MANAGEMENT SYSTEM</span></div></a><nav><a href="/">Home</a><a href="/public/about">About the Election</a><a href="/public/register">Register as a Member</a><a href="/public/status">Check Registration Status</a><a href="/public/candidates">View Candidates</a><a href="/public/timetable">Election Timetable</a><a href="/public/final-results">Final Results</a><a href="/public/contact">Contact</a><a href="/login" className="public-login">Login</a></nav></header>;
 }
 
 function PublicFooter() {
@@ -351,12 +368,27 @@ function PublicStatus() {
   return <><PublicBrand/><main className="public-page"><PageHeader title="Check Registration Status" subtitle="Enter your application reference"/><section className="panel"><form className="status-form" onSubmit={check}><input required placeholder="LSA-M-2026-00001" value={reference} onChange={e=>setReference(e.target.value)}/><button className="primary">Check Status</button></form>{result&&<div className={result.error?'alert error':'status-result'}>{result.error||`Reference: ${result.reference} | Status: ${result.status} | Membership ID: ${result.membershipId||'Pending'}`}</div>}</section></main><PublicFooter/></>;
 }
 
+function PublicAbout() {
+  return <><PublicBrand/><main className="public-page"><PageHeader title="About the Election" subtitle="Information for Lofa Students Association members"/><section className="panel"><h2>Free, transparent and credible elections</h2><p>The LOFA Students Association Online Election Management System provides secure membership registration, candidate nominations, supervised voting, live administrative results, verification and published final results.</p><p>Public visitors can review approved candidates and election dates without accessing private member records or administrative functions.</p></section><section className="public-feature-grid" style={{margin:'16px 0',padding:0}}><article><Users/><h3>Membership</h3><p>Submit an application and check its status using your application reference.</p></article><article><UserPlus/><h3>Candidates</h3><p>Approved members may apply for nominated electoral positions.</p></article><article><Vote/><h3>Voting</h3><p>Eligible approved members vote through the secure member portal during the published voting period.</p></article></section></main><PublicFooter/></>;
+}
+
+function PublicContact() {
+  return <><PublicBrand/><main className="public-page"><PageHeader title="Contact Election Committee" subtitle="Official election support"/><section className="panel"><h2>Election Committee</h2><p><b>Email:</b> lofaelection@example.com</p><p>For membership, candidate or election support, contact the committee using the official association communication channel.</p></section></main><PublicFooter/></>;
+}
+
+function PublicFinalResults() {
+  const [elections,setElections]=useState([]);
+  useEffect(()=>{api('/api/public/elections').then(data=>setElections(Array.isArray(data)?data:[])).catch(()=>setElections([]));},[]);
+  const published=elections.filter(e=>e.published);
+  return <><PublicBrand/><main className="public-page"><PageHeader title="Final Results" subtitle="Published certified election results"/>{published.length?published.map(e=><section className="panel" key={e.id}><h2>{safeText(e.name)}</h2><a className="primary" href={`/public/final/${e.id}`}>View Certified Results</a></section>):<section className="panel empty-state"><Trophy/><h3>No final results have been published</h3><p>Final results become available only after verification and certification.</p></section>}</main><PublicFooter/></>;
+}
+
 function PublicHome() {
   const [elections,setElections]=useState([]);
   const [candidates,setCandidates]=useState([]);
   useEffect(()=>{api('/api/public/elections').then(data=>setElections(Array.isArray(data)?data:[])).catch(()=>setElections([]));api('/api/public/candidates').then(data=>setCandidates(Array.isArray(data)?data.flatMap(p=>p.candidates||[]):[])).catch(()=>setCandidates([]));},[]);
   const election=elections[0];
-  return <><PublicBrand/><main className="public-home"><section className="public-hero"><div><span className="public-kicker">OFFICIAL ELECTION INFORMATION</span><h1>LOFA STUDENTS ASSOCIATION</h1><h2>ONLINE ELECTION MANAGEMENT SYSTEM</h2><p>Register. Vote. Track results.</p><div className="public-actions"><a className="primary" href="/public/register">REGISTER AS A MEMBER</a><a className="public-secondary" href="/member">MEMBER LOGIN</a><a className="public-secondary" href="/public/candidates">VIEW CANDIDATES</a></div></div><div className="public-election-card"><span>Current Election</span><h3>{safeText(election?.name)||'Election schedule pending'}</h3><b>{safeText(election?.status)||'Upcoming'}</b></div></section><section className="public-feature-grid"><article><CalendarDays/><h3>Election Timetable</h3><p>View official membership, nomination and voting dates.</p><a href="/public/timetable">View timetable</a></article><article><Users/><h3>Approved Candidates</h3><p>View candidates approved for each electoral position.</p><a href="/public/candidates">View candidates</a></article><article><Trophy/><h3>Final Results</h3><p>Published election results become available after certification.</p><button onClick={()=>election?.published&&window.location.assign(`/public/final/${election.id}`)}>View final results</button></article></section>{candidates.length>0&&<section className="public-preview"><h2>Candidate Preview</h2><div className="public-candidate-grid">{candidates.slice(0,6).map(candidate=><article className="public-candidate" key={candidate.id}><div className="candidate-avatar">{safeText(candidate.name).split(' ').map(x=>x[0]).join('').slice(0,2)||'C'}</div><h3>{safeText(candidate.name)}</h3><p>{safeText(candidate.position)}</p></article>)}</div></section>}</main><PublicFooter/></>;
+  return <><PublicBrand/><main className="public-home"><section className="public-hero"><div><span className="public-kicker">OFFICIAL ELECTION INFORMATION</span><h1>LOFA STUDENTS ASSOCIATION</h1><h2>ONLINE ELECTION MANAGEMENT SYSTEM</h2><p>Register. Vote. Track results.</p><div className="public-actions"><a className="primary" href="/public/register">REGISTER AS A MEMBER</a><a className="public-secondary" href="/public/candidates">VIEW CANDIDATES</a><a className="public-secondary" href="/public/final-results">VIEW FINAL RESULTS</a></div></div><div className="public-election-card"><span>Current Election</span><h3>{safeText(election?.name)||'Election schedule pending'}</h3><b>{safeText(election?.status)||'Upcoming'}</b></div></section><section className="public-feature-grid"><article><CalendarDays/><h3>Election Timetable</h3><p>View official membership, nomination and voting dates.</p><a href="/public/timetable">View timetable</a></article><article><Users/><h3>Approved Candidates</h3><p>View candidates approved for each electoral position.</p><a href="/public/candidates">View candidates</a></article><article><Trophy/><h3>Final Results</h3><p>Published election results become available after certification.</p><a href="/public/final-results">View final results</a></article></section>{candidates.length>0&&<section className="public-preview"><h2>Candidate Preview</h2><div className="public-candidate-grid">{candidates.slice(0,6).map(candidate=><article className="public-candidate" key={candidate.id}><div className="candidate-avatar">{safeText(candidate.name).split(' ').map(x=>x[0]).join('').slice(0,2)||'C'}</div><h3>{safeText(candidate.name)}</h3><p>{safeText(candidate.position)}</p></article>)}</div></section>}</main><PublicFooter/></>;
 }
 
 function PublicShell() {
@@ -365,6 +397,9 @@ function PublicShell() {
   if(path.startsWith('/public/timetable')) return <PublicTimetable />;
   if(path.startsWith('/public/register')) return <PublicRegistration />;
   if(path.startsWith('/public/status')) return <PublicStatus />;
+  if(path.startsWith('/public/about')) return <PublicAbout />;
+  if(path.startsWith('/public/contact')) return <PublicContact />;
+  if(path.startsWith('/public/final-results')) return <PublicFinalResults />;
   if(path.startsWith('/public/final/')) {
     const id=path.split('/').pop();
     return <PublicFinal electionId={id}/>;
@@ -382,10 +417,7 @@ function PublicFinal({ electionId }) {
 function MemberPortal() {
   const [user,setUser]=useState(()=>JSON.parse(localStorage.getItem('lofa-member-user')||'null'));
   const [data,setData]=useState(null);
-  const [login,setLogin]=useState({email:'',password:''});
   const [error,setError]=useState('');
-  const [activate,setActivate]=useState(false);
-  const [activation,setActivation]=useState({membershipId:'',email:'',password:''});
   const [applicationOpen,setApplicationOpen]=useState(false);
   const [application,setApplication]=useState({positionId:'',phone:'',email:'',biography:'',manifesto:'',declaration:false});
   const [documents,setDocuments]=useState([]);
@@ -407,22 +439,6 @@ function MemberPortal() {
       setVoteData(null);
     }
   },[data]);
-  const submitLogin=async e=>{
-    e.preventDefault();
-    try{
-      const data=await api('/api/auth/login',{method:'POST',body:JSON.stringify(login)});
-      if(!['member','candidate'].includes(data.user.role)) throw new Error('Use the administration login for this account.');
-      localStorage.setItem('lofa-member-token',data.token);
-      localStorage.setItem('lofa-member-user',JSON.stringify(data.user));
-      localStorage.setItem('lofa-token',data.token);
-      localStorage.setItem('lofa-user',JSON.stringify(data.user));
-      setUser(data.user);
-    }catch(error){setError(error.message);}
-  };
-  const activateAccount=async e=>{
-    e.preventDefault();
-    try{await api('/api/auth/activate',{method:'POST',body:JSON.stringify(activation)});setActivate(false);setError('Account activated. Sign in with your Membership ID or email.');}catch(error){setError(error.message);}
-  };
   const submitCandidate=async e=>{
     e.preventDefault();
     if(!application.declaration)return setError('Candidate declaration is required.');
@@ -448,7 +464,7 @@ function MemberPortal() {
       setVoteData(null);
     }catch(error){setError(error.message);}
   };
-  if(!user)return <><PublicBrand/><main className="public-page"><section className="login-card member-login">{activate?<><h2>Activate Member Account</h2>{error&&<div className="alert error">{error}</div>}<form onSubmit={activateAccount}><label>Membership ID<input required value={activation.membershipId} onChange={e=>setActivation({...activation,membershipId:e.target.value})}/></label><label>Email address<input type="email" value={activation.email} onChange={e=>setActivation({...activation,email:e.target.value})}/></label><label>Create password<input type="password" required minLength={8} value={activation.password} onChange={e=>setActivation({...activation,password:e.target.value})}/></label><button className="primary full">Activate Account</button><button type="button" className="secondary full" onClick={()=>setActivate(false)}>Back to login</button></form></>:<><h2>Member Login</h2>{error&&<div className="alert error">{error}</div>}<form onSubmit={submitLogin}><label>Email address or Membership ID<input required value={login.email} onChange={e=>setLogin({...login,email:e.target.value})}/></label><label>Password<input type="password" required value={login.password} onChange={e=>setLogin({...login,password:e.target.value})}/></label><button className="primary full">Member Sign In</button><button type="button" className="text-button member-activate" onClick={()=>setActivate(true)}>Activate account</button></form></>}</section></main><PublicFooter/></>;
+  if(!user)return <Login onLogin={setUser}/>;
   const member=data?.member;
   const applications=data?.candidateApplications||[];
   const logout=()=>{
@@ -491,6 +507,7 @@ export default function App() {
   }, [user]);
   const path=window.location.pathname;
   if(path==='/' || path.startsWith('/public')) return <PublicShell />;
+  if(path.startsWith('/login')) return <Login onLogin={setUser}/>;
   if(path.startsWith('/member')) return <MemberPortal />;
   const logout=()=>{
     localStorage.removeItem('lofa-token');
