@@ -20,7 +20,7 @@ const menu = [
 ];
 
 function api(path, options = {}) {
-  const token = localStorage.getItem('lofa-token') || sessionStorage.getItem('lofa-token') || localStorage.getItem('lofa-member-token');
+  const token = localStorage.getItem('lofa-token') || sessionStorage.getItem('lofa-token');
   const request = async attempt => {
     const controller = new AbortController();
     const timeout = setTimeout(() => controller.abort(), 30000);
@@ -58,53 +58,29 @@ function Logo() {
   return <div className="brand"><div className="crest">LSA</div><div><strong>LOFA STUDENTS ASSOCIATION</strong><span>ONLINE ELECTION MANAGEMENT SYSTEM</span></div></div>;
 }
 
-function Login({ onLogin }) {
+function Login() {
   const [email, setEmail] = useState('');
   const [password, setPassword] = useState('');
   const [error, setError] = useState('');
-  const [activate,setActivate]=useState(false);
-  const [activation,setActivation]=useState({membershipId:'',email:'',password:''});
   const submit = async e => {
     e.preventDefault();
     try {
       const data = await api('/api/auth/login', { method: 'POST', body: JSON.stringify({ email, password }) });
+      if (!['admin','superadmin'].includes(data.user.role)) throw new Error('Only administrators can sign in.');
       localStorage.setItem('lofa-token', data.token);
       localStorage.setItem('lofa-user', JSON.stringify(data.user));
       sessionStorage.setItem('lofa-token', data.token);
       sessionStorage.setItem('lofa-user', JSON.stringify(data.user));
-      if (data.user.role === 'member' || data.user.role === 'candidate') {
-        localStorage.setItem('lofa-member-token', data.token);
-        localStorage.setItem('lofa-member-user', JSON.stringify(data.user));
-        window.location.assign('/member');
-        return;
-      }
       window.location.assign('/admin');
     } catch (err) { setError(err.message); }
   };
-  const activateAccount=async e=>{
-    e.preventDefault();
-    try{
-      await api('/api/auth/activate',{method:'POST',body:JSON.stringify(activation)});
-      setActivate(false);
-      setError('Account activated. Sign in with your Membership ID or email.');
-    }catch(err){setError(err.message);}
-  };
-  return <><PublicBrand/><main className="login-page public-login-page"><form className="login-card" onSubmit={activate?activateAccount:submit}>
+  return <><PublicBrand/><main className="login-page public-login-page"><form className="login-card" onSubmit={submit}>
     <div className="login-logo"><div className="crest large">LSA</div><h1>LOFA STUDENTS ASSOCIATION</h1><p>ONLINE ELECTION MANAGEMENT SYSTEM</p></div>
-    <h2>{activate?'Activate Member Account':'Election System Login'}</h2>
-    {error && <div className={error.startsWith('Account activated')?'status-result':'alert error'}>{error}</div>}
-    {activate?<>
-      <label>Membership ID<input value={activation.membershipId} onChange={e=>setActivation({...activation,membershipId:e.target.value})} required /></label>
-      <label>Email address<input type="email" value={activation.email} onChange={e=>setActivation({...activation,email:e.target.value})} /></label>
-      <label>Create password<input type="password" value={activation.password} onChange={e=>setActivation({...activation,password:e.target.value})} required minLength={8} /></label>
-      <button className="primary full" type="submit">Activate Account</button>
-      <button type="button" className="text-button member-activate" onClick={()=>setActivate(false)}>Back to login</button>
-    </>:<>
-      <label>Email address or Membership ID<input value={email} onChange={e=>setEmail(e.target.value)} required /></label>
-      <label>Password<input type="password" value={password} onChange={e=>setPassword(e.target.value)} required /></label>
-      <button className="primary full" type="submit">Sign In</button>
-      <button type="button" className="text-button member-activate" onClick={()=>setActivate(true)}>Activate member account</button>
-    </>}
+    <h2>Administrator Login</h2>
+    {error && <div className="alert error">{error}</div>}
+    <label>Administrator email<input type="email" value={email} onChange={e=>setEmail(e.target.value)} required /></label>
+    <label>Password<input type="password" value={password} onChange={e=>setPassword(e.target.value)} required /></label>
+    <button className="primary full" type="submit">Sign In</button>
   </form></main><PublicFooter/></>;
 }
 
@@ -156,7 +132,7 @@ function Members() {
   const [rows, setRows] = useState([]), [q, setQ] = useState(''), [open, setOpen] = useState(false);
   const [editing, setEditing] = useState(null), [error, setError] = useState('');
   const [submitting, setSubmitting] = useState(false);
-  const emptyForm={ name:'', membershipId:'', gender:'', phone:'', email:'', county:'', district:'', institution:'', course:'', year:'', status:'Approved' };
+  const emptyForm={ name:'', membershipId:'', gender:'', dateOfBirth:'', phone:'', email:'', county:'', district:'', institution:'', course:'', year:'', status:'Approved' };
   const load = () => api(`/api/members?q=${encodeURIComponent(q)}`).then(data => setRows(Array.isArray(data) ? data : [])).catch(() => setRows([]));
   useEffect(() => { load(); }, []);
   const [form, setForm] = useState(emptyForm);
@@ -175,7 +151,7 @@ function Members() {
     setEditing(row);
     setForm({
       name:safeText(row.name),membershipId:safeText(row.membershipId),gender:safeText(row.gender),
-      phone:safeText(row.phone),email:safeText(row.email),county:safeText(row.county),
+      dateOfBirth:safeText(row.dateOfBirth).slice(0,10),phone:safeText(row.phone),email:safeText(row.email),county:safeText(row.county),
       district:safeText(row.district),institution:safeText(row.institution),
       course:safeText(row.course),year:safeText(row.year),status:safeText(row.status)||'Approved'
     });
@@ -196,7 +172,7 @@ function Members() {
   return <>
     <PageHeader title="Member Registration" subtitle="Register and manage association members" action={<button className="primary" onClick={() => setOpen(true)}><Plus /> Register Member</button>} />
     <section className="panel"><div className="toolbar"><div className="search-box"><Search /><input value={q} onChange={e => setQ(e.target.value)} onKeyDown={e => e.key === 'Enter' && load()} placeholder="Search name, ID or county" /><button onClick={load}>Search</button></div><button className="secondary"><Download /> Export</button></div>
-      <DataTable columns={['name','membershipId','county','institution','status','actions']} rows={rows.map(r=>({
+      <DataTable columns={['name','membershipId','dateOfBirth','county','institution','status','actions']} rows={rows.map(r=>({
         ...r,
         status:<span className={`badge ${statusClass(r.status)}`}>{safeText(r.status)}</span>,
         actions:<div className="row-actions">
@@ -214,7 +190,9 @@ function Members() {
     </section>
     {open && <Modal title={editing?'Edit Member':'Register New Member'} onClose={closeModal}><form className="form-grid" onSubmit={submit}>
       {error&&<div className="alert error span-2">{error}</div>}
-      {[['name','Full name'],['membershipId','Membership ID (optional)'],['phone','Phone number'],['email','Email address'],['county','County'],['district','District'],['institution','Institution'],['course','Course of study'],['year','Year of study']].map(([key,label]) => <label key={key}>{label}<input value={form[key]} onChange={e => setForm({...form,[key]:e.target.value})} required={key !== 'membershipId'} /></label>)}
+      {[['name','Full name'],['membershipId','Membership ID (optional)']].map(([key,label]) => <label key={key}>{label}<input value={form[key]} onChange={e => setForm({...form,[key]:e.target.value})} required={key !== 'membershipId'} /></label>)}
+      <label>Date of birth<input type="date" value={form.dateOfBirth} onChange={e=>setForm({...form,dateOfBirth:e.target.value})} required/></label>
+      {['phone','email','county','district','institution','course','year'].map(key=><label key={key}>{({phone:'Phone number',email:'Email address',county:'County',district:'District',institution:'Institution',course:'Course of study',year:'Year of study'})[key]}<input value={form[key]} onChange={e=>setForm({...form,[key]:e.target.value})} required={['phone','email','county','institution'].includes(key)}/></label>)}
       <label>Gender<select value={form.gender} onChange={e => setForm({...form,gender:e.target.value})}><option value="">Select</option><option>Male</option><option>Female</option></select></label>
       {editing&&<label>Status<select value={form.status} onChange={e=>setForm({...form,status:e.target.value})}><option>Pending</option><option>Approved</option><option>Correction Required</option><option>Rejected</option><option>Deactivated</option></select></label>}
       <div className="form-actions"><button type="button" className="secondary" onClick={closeModal}>Cancel</button><button className="primary" type="submit" disabled={submitting}>{submitting?(editing?'Saving...':'Registering...'):(editing?'Save Changes':'Register Member')}</button></div>
@@ -264,7 +242,7 @@ function Candidates() {
   };
   return <>
     <PageHeader title="Candidate Registration" subtitle="Nominate and approve candidates" action={<button className="primary" onClick={()=>setOpen(true)}><Plus/> Add Candidate</button>} />
-    <section className="panel"><DataTable columns={['name','membershipId','position','status','documents','actions']} rows={rows.map(r=>({...r,status:<span className={`badge ${statusClass(r.status)}`}>{safeText(r.status)}</span>,documents:Array.isArray(r.documents)&&r.documents.length?<div className="candidate-document-actions">{r.documents.map((d,i)=><button className="document-view-button" key={d.url||i} onClick={()=>viewDocument(d).catch(err=>alert(err.message))}>View Document</button>)}</div>:'—',actions:<select className="candidate-action-select" value="" onChange={e=>setCandidateAction(r,e.target.value)}><option value="">Actions</option><option value="Approved">Approve</option><option value="Rejected">Reject</option><option value="Correction Required">Request Correction</option><option value="Disqualified">Disqualify</option></select>}))} /></section>
+    <section className="panel"><DataTable columns={['applicationId','name','membershipId','position','status','documents','actions']} rows={rows.map(r=>({...r,applicationId:safeText(r.applicationId)||'—',status:<span className={`badge ${statusClass(r.status)}`}>{safeText(r.status)}</span>,documents:Array.isArray(r.documents)&&r.documents.length?<div className="candidate-document-actions">{r.documents.map((d,i)=><button className="document-view-button" key={d.url||i} onClick={()=>viewDocument(d).catch(err=>alert(err.message))}>View Document</button>)}</div>:'—',actions:<select className="candidate-action-select" value="" onChange={e=>setCandidateAction(r,e.target.value)}><option value="">Actions</option><option value="Approved">Approve</option><option value="Rejected">Reject</option><option value="Correction Required">Request Correction</option><option value="Disqualified">Disqualify</option></select>}))} /></section>
     {open&&<Modal title="Candidate Nomination" onClose={()=>setOpen(false)}><form className="form-grid" onSubmit={submit}>
       <label>Candidate full name<input value={form.name} onChange={e=>setForm({...form,name:e.target.value})} required/></label>
       <label>Membership ID<input value={form.membershipId} onChange={e=>setForm({...form,membershipId:e.target.value})} required/></label>
@@ -310,24 +288,12 @@ function Elections() {
 }
 
 function Ballot() {
-  const [ballot,setBallot]=useState(null),[selections,setSelections]=useState({}),[step,setStep]=useState('ballot'),[receipt,setReceipt]=useState('');
-  useEffect(()=>{
-    api('/api/elections').then(es=>{
-      if (!Array.isArray(es)) return;
-      const openElection=es.find(e=>e?.status==='Open');
-      if(openElection?.id) api(`/api/voting/ballot/${openElection.id}`).then(data=>setBallot(data&&typeof data==='object'?data:null)).catch(()=>setBallot(null));
-    }).catch(()=>setBallot(null));
-  },[]);
-  const submit=async()=>{try{const data=await api('/api/voting/submit',{method:'POST',body:JSON.stringify({electionId:ballot.election.id,selections})});setReceipt(data.receipt);setStep('success')}catch(e){alert(e.message)}};
-  if(!ballot) return <><PageHeader title="Election & Voting" subtitle="Secure member ballot"/><section className="panel empty-state"><Vote/><h3>No open election</h3><p>Voting will appear here when an election is open.</p></section></>;
-  if(step==='success') return <><PageHeader title="Election & Voting" subtitle="Submission confirmed"/><section className="panel success-state"><CheckCircle2/><h2>Your ballot was submitted successfully</h2><p>Confirmation receipt</p><b>{receipt}</b></section></>;
-  const positions=Array.isArray(ballot?.positions)?ballot.positions:[];
-  const completed=Object.keys(selections).length;
-  const progress=positions.length?Math.min(100,completed/positions.length*100):0;
-  return <><PageHeader title="Election & Voting" subtitle={safeText(ballot?.election?.name)}/><div className="ballot-progress"><span>Voting progress</span><b>{completed} of {positions.length} positions completed</b></div><div className="progress-track"><div style={{width:`${progress}%`}}/></div>{step==='ballot'?<>
-    {positions.map((p,i)=><section className="panel ballot-position" key={p?.id||i}><div className="position-title"><span>{i+1}</span><h3>{safeText(p?.name)}</h3></div><div className="candidate-grid">{(Array.isArray(p?.candidates)?p.candidates:[]).map((c,ci)=><label className={`candidate-card ${selections[p.id]===c?.id?'selected':''}`} key={c?.id||ci}><input type="radio" name={`position-${p.id}`} checked={selections[p.id]===c?.id} onChange={()=>setSelections({...selections,[p.id]:c.id})}/><div className="candidate-avatar">{safeText(c?.name).split(' ').filter(Boolean).map(x=>x[0]).join('').slice(0,2)||'C'}</div><div><b>{safeText(c?.name)}</b><span>{safeText(c?.biography)||'Candidate for '+safeText(p?.name)}</span></div></label>)}</div></section>)}
-    <button className="primary review" onClick={()=>setStep('review')}>Review My Selections</button>
-  </>:<section className="panel review-panel"><h2>Review your selections</h2>{positions.map(p=><div className="review-row" key={p?.id||safeText(p?.name)}><b>{safeText(p?.name)}</b><span>{safeText((Array.isArray(p?.candidates)?p.candidates:[]).find(c=>c?.id===selections[p.id])?.name)||'Not selected'}</span></div>)}<div className="form-actions"><button className="secondary" onClick={()=>setStep('ballot')}>Go Back</button><button className="primary" onClick={submit}>Submit Final Ballot</button></div></section>}</>;
+  const [elections,setElections]=useState([]);
+  useEffect(()=>{api('/api/elections').then(data=>setElections(Array.isArray(data)?data:[])).catch(()=>setElections([]));},[]);
+  const active=elections.find(election=>election.status==='Open');
+  return <><PageHeader title="Election & Voting" subtitle="Manage the public voting process"/><section className="panel">
+    {active?<><h2>{safeText(active.name)}</h2><p>Voting is open. Members verify their registered email, Membership ID, and date of birth on the public page before casting a ballot.</p><a className="primary" href="/public/vote">Open Public Voting Page</a></>:<div className="empty-state"><Vote/><h3>No election is currently open</h3><p>Members will be able to cast their votes when the administrator opens an election.</p></div>}
+  </section></>;
 }
 
 function Results({ final=false }) {
@@ -382,6 +348,9 @@ function PublicBrand() {
     ['/', 'Home'],
     ['/public/about','About the Election'],
     ['/public/register','Register as a Member'],
+    ['/public/candidate-registration','Candidate Registration'],
+    ['/public/candidate-status','Track Candidate Application'],
+    ['/public/vote','Cast Your Vote'],
     ['/public/status','Check Registration Status'],
     ['/public/candidates','View Candidates'],
     ['/public/timetable','Election Timetable'],
@@ -394,7 +363,7 @@ function PublicBrand() {
     <button className="public-menu-button" type="button" aria-label={menuOpen?'Close navigation menu':'Open navigation menu'} aria-expanded={menuOpen} onClick={()=>setMenuOpen(open=>!open)}>{menuOpen?<X/>:<Menu/>}</button>
     <nav className={menuOpen?'public-nav-open':''}>
       {links.map(([href,label])=><a key={href} href={href} className={isActive(href)?'active':''} onClick={()=>setMenuOpen(false)}>{label}</a>)}
-      <a href="/login" className={`public-login ${path.startsWith('/login')?'active':''}`} onClick={()=>setMenuOpen(false)}>Login</a>
+      <a href="/login" className={`public-login ${path.startsWith('/login')?'active':''}`} onClick={()=>setMenuOpen(false)}>Admin Login</a>
     </nav>
   </header>;
 }
@@ -423,6 +392,8 @@ function PublicRegistration() {
   const [form,setForm]=useState({name:'',gender:'',dateOfBirth:'',phone:'',email:'',county:'',district:'',institution:'',course:'',year:''});
   const [passport,setPassport]=useState(null);
   const [result,setResult]=useState(null);
+  const [registrationOpen,setRegistrationOpen]=useState(null);
+  useEffect(()=>{api('/api/public/timetable').then(data=>setRegistrationOpen(Boolean(data.registrationOpen))).catch(()=>setRegistrationOpen(false));},[]);
   const submit=async e=>{
     e.preventDefault();
     const body=new FormData();
@@ -431,10 +402,12 @@ function PublicRegistration() {
     try{setResult(await api('/api/public/member-applications',{method:'POST',body,headers:{}}));}catch(error){setResult({error:error.message});}
   };
   if(result&&!result.error) return <><PublicBrand/><main className="public-page"><section className="panel success-state"><CheckCircle2/><h2>Application Submitted</h2><p>Application reference</p><b>{result.reference}</b><p>Status: {result.status}</p><a className="primary" href="/public/status">Check Status</a></section></main><PublicFooter/></>;
-  return <><PublicBrand/><main className="public-page"><PageHeader title="Register as a Member" subtitle="Submit a membership application"/><section className="panel">{result?.error&&<div className="alert error">{result.error}</div>}<form className="form-grid" onSubmit={submit}>
+  return <><PublicBrand/><main className="public-page"><PageHeader title="Register as a Member" subtitle="Submit a membership application"/><section className="panel">
+    {registrationOpen===null?<p>Checking the registration schedule...</p>:!registrationOpen?<div className="empty-state"><Clock3/><h3>Member registration is not open</h3><p>Applications are accepted only during dates scheduled by the election administrator.</p><a className="primary" href="/public/timetable">View Election Timetable</a></div>:<>
+    {result?.error&&<div className="alert error">{result.error}</div>}<form className="form-grid" onSubmit={submit}>
     <label>Full name<input required value={form.name} onChange={e=>setForm({...form,name:e.target.value})}/></label>
     <label>Gender<select required value={form.gender} onChange={e=>setForm({...form,gender:e.target.value})}><option value="">Select</option><option>Male</option><option>Female</option></select></label>
-    <label>Date of birth<input type="date" value={form.dateOfBirth} onChange={e=>setForm({...form,dateOfBirth:e.target.value})}/></label>
+    <label>Date of birth<input type="date" required value={form.dateOfBirth} onChange={e=>setForm({...form,dateOfBirth:e.target.value})}/></label>
     <label>Phone number<input required value={form.phone} onChange={e=>setForm({...form,phone:e.target.value})}/></label>
     <label>Email address<input required type="email" value={form.email} onChange={e=>setForm({...form,email:e.target.value})}/></label>
     <label>County<input required value={form.county} onChange={e=>setForm({...form,county:e.target.value})}/></label>
@@ -444,7 +417,135 @@ function PublicRegistration() {
     <label>Year of study<select value={form.year} onChange={e=>setForm({...form,year:e.target.value})}><option value="">Select</option><option>1st</option><option>2nd</option><option>3rd</option><option>4th</option><option>Graduate</option></select></label>
     <label className="span-2">Passport photograph<input type="file" accept=".jpg,.jpeg,.png" onChange={e=>setPassport(e.target.files?.[0]||null)}/></label>
     <div className="form-actions"><button className="primary" type="submit">Submit Application</button></div>
-  </form></section></main><PublicFooter/></>;
+  </form></>}
+  </section></main><PublicFooter/></>;
+}
+
+function PublicCandidateApplication() {
+  const [identity,setIdentity]=useState({membershipId:'',email:'',dateOfBirth:''});
+  const [verification,setVerification]=useState(null);
+  const [application,setApplication]=useState({positionId:'',biography:'',manifesto:'',declaration:false});
+  const [documents,setDocuments]=useState([]);
+  const [error,setError]=useState('');
+  const [submitting,setSubmitting]=useState(false);
+  const [result,setResult]=useState(null);
+  const verify=async e=>{
+    e.preventDefault();
+    setError('');
+    try {
+      const data=await api('/api/public/candidate-applications/verify',{method:'POST',body:JSON.stringify(identity)});
+      setVerification(data);
+      setApplication(current=>({...current,positionId:data.positions?.[0]?.id||''}));
+    } catch(err) {
+      setError(err.message);
+    }
+  };
+  const submit=async e=>{
+    e.preventDefault();
+    if(!application.declaration){setError('Please accept the candidate declaration.');return;}
+    setSubmitting(true);
+    setError('');
+    const body=new FormData();
+    Object.entries({...application,declaration:'true'}).forEach(([key,value])=>body.append(key,String(value)));
+    Array.from(documents).forEach(file=>body.append('documents',file));
+    try {
+      const data=await api('/api/public/candidate-applications',{
+        method:'POST',
+        body,
+        headers:{Authorization:`Bearer ${verification.token}`},
+      });
+      setResult(data);
+    } catch(err) {
+      setError(err.message);
+    } finally {
+      setSubmitting(false);
+    }
+  };
+  return <><PublicBrand/><main className="public-page"><PageHeader title="Candidate Registration" subtitle="Verify your approved membership before applying"/><section className="panel">
+    {result?<div className="success-state"><CheckCircle2/><h2>Candidate application submitted</h2><p>Application ID</p><b>{result.applicationId}</b><p>Status: {result.status}</p><a className="primary" href="/public/candidate-status">Track Application</a></div>:<>
+      {error&&<div className="alert error">{error}</div>}
+      {!verification?<form className="form-grid" onSubmit={verify}>
+        <p className="span-2">Candidate applications are available only during dates scheduled by the administrator. Verify the email, Membership ID, and date of birth on your approved member registration.</p>
+        <label>Membership ID<input required value={identity.membershipId} onChange={e=>setIdentity({...identity,membershipId:e.target.value})}/></label>
+        <label>Email address<input required type="email" value={identity.email} onChange={e=>setIdentity({...identity,email:e.target.value})}/></label>
+        <label>Date of birth<input required type="date" value={identity.dateOfBirth} onChange={e=>setIdentity({...identity,dateOfBirth:e.target.value})}/></label>
+        <div className="form-actions"><button className="primary">Verify Membership</button></div>
+      </form>:<form className="form-grid" onSubmit={submit}>
+        <div className="span-2 status-result">Verified member: <b>{safeText(verification.member.name)}</b> · {safeText(verification.member.membershipId)}</div>
+        <label className="span-2">Position<select required value={application.positionId} onChange={e=>setApplication({...application,positionId:e.target.value})}><option value="">Select position</option>{verification.positions.map(position=><option value={position.id} key={position.id}>{safeText(position.name)}</option>)}</select></label>
+        <label className="span-2">Biography<textarea required value={application.biography} onChange={e=>setApplication({...application,biography:e.target.value})}/></label>
+        <label className="span-2">Manifesto<textarea required value={application.manifesto} onChange={e=>setApplication({...application,manifesto:e.target.value})}/></label>
+        <label className="span-2">Supporting documents<input type="file" accept=".pdf,.jpg,.jpeg,.png" multiple onChange={e=>setDocuments(e.target.files)}/></label>
+        <label className="span-2 declaration"><input type="checkbox" checked={application.declaration} onChange={e=>setApplication({...application,declaration:e.target.checked})}/> I declare that the information provided is true and complete.</label>
+        <div className="form-actions"><button type="button" className="secondary" onClick={()=>{setVerification(null);setError('');}}>Back</button><button className="primary" disabled={submitting}>{submitting?'Submitting...':'Submit Candidate Application'}</button></div>
+      </form>}
+    </>}
+  </section></main><PublicFooter/></>;
+}
+
+function PublicCandidateStatus() {
+  const [applicationId,setApplicationId]=useState('');
+  const [result,setResult]=useState(null);
+  const check=async e=>{
+    e.preventDefault();
+    try{setResult(await api(`/api/public/candidate-application-status/${encodeURIComponent(applicationId.trim())}`));}
+    catch(error){setResult({error:error.message});}
+  };
+  return <><PublicBrand/><main className="public-page"><PageHeader title="Track Candidate Application" subtitle="Enter the application ID provided after submission"/><section className="panel">
+    <form className="status-form" onSubmit={check}><input required placeholder="LSA-C-2026-XXXXXXXX" value={applicationId} onChange={e=>setApplicationId(e.target.value)}/><button className="primary">Check Status</button></form>
+    {result&&<div className={result.error?'alert error':'status-result'}>{result.error||<><b>{result.applicationId}</b> · {safeText(result.name)} · {safeText(result.position)} · {safeText(result.status)}{result.correction&&<p>Correction required: {safeText(result.correction)}</p>}</>}</div>}
+  </section></main><PublicFooter/></>;
+}
+
+function PublicVote() {
+  const [identity,setIdentity]=useState({membershipId:'',email:'',dateOfBirth:''});
+  const [ballot,setBallot]=useState(null);
+  const [token,setToken]=useState('');
+  const [selections,setSelections]=useState({});
+  const [error,setError]=useState('');
+  const [receipt,setReceipt]=useState('');
+  const [submitting,setSubmitting]=useState(false);
+  const verify=async e=>{
+    e.preventDefault();
+    setError('');
+    try{
+      const data=await api('/api/public/voting/verify',{method:'POST',body:JSON.stringify(identity)});
+      setBallot(data);
+      setToken(data.token);
+      setSelections({});
+    }catch(err){setError(err.message);}
+  };
+  const submit=async()=>{
+    setError('');
+    setSubmitting(true);
+    try{
+      const data=await api('/api/public/voting/submit',{
+        method:'POST',
+        body:JSON.stringify({selections}),
+        headers:{Authorization:`Bearer ${token}`},
+      });
+      setReceipt(data.receipt);
+      setBallot(null);
+      setToken('');
+    }catch(err){setError(err.message);}
+    finally{setSubmitting(false);}
+  };
+  const positions=Array.isArray(ballot?.positions)?ballot.positions:[];
+  const complete=positions.length>0&&positions.every(position=>selections[position.id]);
+  return <><PublicBrand/><main className="public-page"><PageHeader title="Cast Your Vote" subtitle={ballot?.election?.name||'Verify your membership to open the election ballot'}/><section className="panel">
+    {error&&<div className="alert error">{error}</div>}
+    {receipt?<div className="success-state"><CheckCircle2/><h2>Your vote was submitted</h2><p>Confirmation receipt</p><b>{receipt}</b><p>Your selections are recorded as an anonymous ballot.</p></div>:!ballot?<form className="form-grid" onSubmit={verify}>
+      <p className="span-2">Enter your registered email, Membership ID, and date of birth. Eligible members may vote once while voting is open.</p>
+      <label>Membership ID<input required value={identity.membershipId} onChange={e=>setIdentity({...identity,membershipId:e.target.value})}/></label>
+      <label>Email address<input required type="email" value={identity.email} onChange={e=>setIdentity({...identity,email:e.target.value})}/></label>
+      <label>Date of birth<input required type="date" value={identity.dateOfBirth} onChange={e=>setIdentity({...identity,dateOfBirth:e.target.value})}/></label>
+      <div className="form-actions"><button className="primary">Verify and Continue</button></div>
+    </form>:<>
+      <div className="status-result">Membership verified. Select one candidate for every position.</div>
+      {positions.map((position,index)=><section className="panel ballot-position" key={position.id}><div className="position-title"><span>{index+1}</span><h3>{safeText(position.name)}</h3></div><div className="candidate-grid">{position.candidates.map(candidate=><label className={`candidate-card ${selections[position.id]===candidate.id?'selected':''}`} key={candidate.id}><input type="radio" name={`public-position-${position.id}`} checked={selections[position.id]===candidate.id} onChange={()=>setSelections(current=>({...current,[position.id]:candidate.id}))}/><div><b>{safeText(candidate.name)}</b><span>{safeText(candidate.biography)||safeText(candidate.manifesto)}</span></div></label>)}</div></section>)}
+      <div className="form-actions"><button className="primary" disabled={!complete||submitting} onClick={submit}>{submitting?'Submitting...':'Submit My Vote'}</button></div>
+    </>}
+  </section></main><PublicFooter/></>;
 }
 
 function PublicStatus() {
@@ -455,7 +556,7 @@ function PublicStatus() {
 }
 
 function PublicAbout() {
-  return <><PublicBrand/><main className="public-page"><PageHeader title="About the Election" subtitle="Information for Lofa Students Association members"/><section className="panel"><h2>Free, transparent and credible elections</h2><p>The LOFA Students Association Online Election Management System provides secure membership registration, candidate nominations, supervised voting, live administrative results, verification and published final results.</p><p>Public visitors can review approved candidates and election dates without accessing private member records or administrative functions.</p></section><section className="public-feature-grid" style={{margin:'16px 0',padding:0}}><article><Users/><h3>Membership</h3><p>Submit an application and check its status using your application reference.</p></article><article><UserPlus/><h3>Candidates</h3><p>Approved members may apply for nominated electoral positions.</p></article><article><Vote/><h3>Voting</h3><p>Eligible approved members vote through the secure member portal during the published voting period.</p></article></section></main><PublicFooter/></>;
+  return <><PublicBrand/><main className="public-page"><PageHeader title="About the Election" subtitle="Information for Lofa Students Association members"/><section className="panel"><h2>Free, transparent and credible elections</h2><p>The LOFA Students Association Online Election Management System provides scheduled membership registration, candidate applications, identity-verified voting, live administrative results, and published final results.</p><p>Public visitors can review approved candidates and election dates. Members use their registered details to apply as candidates or cast a vote; member accounts are not required.</p></section><section className="public-feature-grid" style={{margin:'16px 0',padding:0}}><article><Users/><h3>Membership</h3><p>Submit an application during the administrator-scheduled registration period.</p></article><article><UserPlus/><h3>Candidates</h3><p>Approved members may verify their identity and track candidate applications by application ID.</p></article><article><Vote/><h3>Voting</h3><p>Eligible members verify their registered email, Membership ID, and date of birth to vote.</p></article></section></main><PublicFooter/></>;
 }
 
 function PublicContact() {
@@ -536,11 +637,14 @@ function PublicHome() {
   const [candidates,setCandidates]=useState([]);
   useEffect(()=>{api('/api/public/elections').then(data=>setElections(Array.isArray(data)?data:[])).catch(()=>setElections([]));api('/api/public/candidates').then(data=>setCandidates(Array.isArray(data)?data.flatMap(p=>p.candidates||[]):[])).catch(()=>setCandidates([]));},[]);
   const election=elections[0];
-  return <><PublicBrand/><main className="public-home"><section className="public-hero"><div><span className="public-kicker">OFFICIAL ELECTION INFORMATION</span><h1>LOFA STUDENTS ASSOCIATION</h1><h2>ONLINE ELECTION MANAGEMENT SYSTEM</h2><p>Register. Vote. Track results.</p><div className="public-actions"><a className="primary" href="/public/register">REGISTER AS A MEMBER</a><a className="public-secondary" href="/public/candidates">VIEW CANDIDATES</a><a className="public-secondary" href="/public/final-results">VIEW FINAL RESULTS</a></div></div><div className="public-election-card"><span>Current Election</span><h3>{safeText(election?.name)||'Election schedule pending'}</h3><b>{safeText(election?.status)||'Upcoming'}</b></div></section><section className="public-feature-grid"><article><CalendarDays/><h3>Election Timetable</h3><p>View official membership, nomination and voting dates.</p><a href="/public/timetable">View timetable</a></article><article><Users/><h3>Approved Candidates</h3><p>View candidates approved for each electoral position.</p><a href="/public/candidates">View candidates</a></article><article><Trophy/><h3>Final Results</h3><p>Published election results become available after certification.</p><a href="/public/final-results">View final results</a></article></section>{candidates.length>0&&<section className="public-preview"><h2>Candidate Preview</h2><div className="public-candidate-grid">{candidates.slice(0,6).map(candidate=><article className="public-candidate" key={candidate.id}><div className="candidate-avatar">{safeText(candidate.name).split(' ').map(x=>x[0]).join('').slice(0,2)||'C'}</div><h3>{safeText(candidate.name)}</h3><p>{safeText(candidate.position)}</p></article>)}</div></section>}</main><PublicFooter/></>;
+  return <><PublicBrand/><main className="public-home"><section className="public-hero"><div><span className="public-kicker">OFFICIAL ELECTION INFORMATION</span><h1>LOFA STUDENTS ASSOCIATION</h1><h2>ONLINE ELECTION MANAGEMENT SYSTEM</h2><p>Register. Apply. Vote. Track results.</p><div className="public-actions"><a className="primary" href="/public/register">REGISTER AS A MEMBER</a><a className="public-secondary" href="/public/candidate-registration">CANDIDATE REGISTRATION</a><a className="public-secondary" href="/public/vote">CAST YOUR VOTE</a><a className="public-secondary" href="/public/candidates">VIEW CANDIDATES</a><a className="public-secondary" href="/public/final-results">VIEW FINAL RESULTS</a></div></div><div className="public-election-card"><span>Current Election</span><h3>{safeText(election?.name)||'Election schedule pending'}</h3><b>{safeText(election?.status)||'Upcoming'}</b></div></section><section className="public-feature-grid"><article><CalendarDays/><h3>Election Timetable</h3><p>View official membership, nomination and voting dates.</p><a href="/public/timetable">View timetable</a></article><article><UserPlus/><h3>Candidate Registration</h3><p>Verify your approved membership and submit an application.</p><a href="/public/candidate-registration">Apply as a candidate</a><br/><a href="/public/candidate-status">Track an application</a></article><article><Vote/><h3>Cast Your Vote</h3><p>Eligible members can verify their identity and vote once.</p><a href="/public/vote">Go to ballot</a></article></section>{candidates.length>0&&<section className="public-preview"><h2>Approved Candidates</h2><div className="public-candidate-grid">{candidates.slice(0,6).map(candidate=><article className="public-candidate" key={candidate.id}><div className="candidate-avatar">{safeText(candidate.name).split(' ').map(x=>x[0]).join('').slice(0,2)||'C'}</div><h3>{safeText(candidate.name)}</h3><p>{safeText(candidate.position)}</p></article>)}</div></section>}</main><PublicFooter/></>;
 }
 
 function PublicShell() {
   const path=window.location.pathname;
+  if(path==='/public/candidate-registration') return <PublicCandidateApplication />;
+  if(path==='/public/candidate-status') return <PublicCandidateStatus />;
+  if(path==='/public/vote') return <PublicVote />;
   if(path.startsWith('/public/candidates')) return <PublicCandidates />;
   if(path.startsWith('/public/timetable')) return <PublicTimetable />;
   if(path.startsWith('/public/register')) return <PublicRegistration />;
@@ -562,76 +666,19 @@ function PublicFinal({ electionId }) {
   return <><PublicBrand/><main className="public-page"><PageHeader title="Published Final Results" subtitle="Certified official election results"/>{error&&<section className="panel empty-state"><Trophy/><h3>{error}</h3></section>} {data&&<><section className="panel"><h2>{safeText(data.election?.name)}</h2><p>{data.ballotsSubmitted} ballots submitted · {data.turnout}% turnout</p></section>{(Array.isArray(data.positions)?data.positions:[]).map(position=><section className="panel" key={position.id}><h3>{position.name}</h3>{position.candidates.map(candidate=><div className="public-result-row" key={candidate.id}><b>{candidate.name}</b><span>{candidate.votes} votes · {candidate.percentage}%</span></div>)}</section>)}</>}</main><PublicFooter/></>;
 }
 
-function MemberPortal() {
-  const [user,setUser]=useState(()=>JSON.parse(localStorage.getItem('lofa-member-user')||'null'));
-  const [data,setData]=useState(null);
-  const [error,setError]=useState('');
-  const [applicationOpen,setApplicationOpen]=useState(false);
-  const [application,setApplication]=useState({positionId:'',phone:'',email:'',biography:'',manifesto:'',declaration:false});
-  const [documents,setDocuments]=useState([]);
-  const [positions,setPositions]=useState([]);
-  const [voteData,setVoteData]=useState(null);
-  const [voteSelections,setVoteSelections]=useState({});
-  const [voteReceipt,setVoteReceipt]=useState('');
-  const load=()=>api('/api/member/me').then(setData).catch(()=>setData(null));
-  useEffect(()=>{
-    if(user){
-      load();
-      api('/api/positions').then(data=>setPositions(Array.isArray(data)?data:[])).catch(()=>setPositions([]));
-    }
-  },[user]);
-  useEffect(()=>{
-    if(data?.election?.status==='Open'){
-      api(`/api/voting/ballot/${data.election.id}`).then(setVoteData).catch(()=>setVoteData(null));
-    }else{
-      setVoteData(null);
-    }
-  },[data]);
-  const submitCandidate=async e=>{
-    e.preventDefault();
-    if(!application.declaration)return setError('Candidate declaration is required.');
-    const member=data?.member;
-    if(!member)return setError('Member profile unavailable.');
-    const body=new FormData();
-    body.append('name',member.name);
-    body.append('membershipId',member.membershipId);
-    body.append('positionId',application.positionId);
-    body.append('phone',application.phone);
-    body.append('email',application.email);
-    body.append('biography',application.biography);
-    body.append('manifesto',application.manifesto);
-    body.append('declaration','true');
-    Array.from(documents).forEach(file=>body.append('documents',file));
-    try{await api('/api/candidates',{method:'POST',body,headers:{}});setApplicationOpen(false);load();}catch(error){setError(error.message);}
-  };
-  const submitBallot=async()=>{
-    if(!voteData?.election)return;
-    try{
-      const response=await api('/api/voting/submit',{method:'POST',body:JSON.stringify({electionId:voteData.election.id,selections:voteSelections})});
-      setVoteReceipt(response.receipt);
-      setVoteData(null);
-    }catch(error){setError(error.message);}
-  };
-  if(!user)return <Login onLogin={setUser}/>;
-  const member=data?.member;
-  const applications=data?.candidateApplications||[];
-  const logout=()=>{
-    localStorage.removeItem('lofa-member-token');
-    localStorage.removeItem('lofa-member-user');
-    localStorage.removeItem('lofa-token');
-    localStorage.removeItem('lofa-user');
-    setUser(null);
-  };
-  return <><PublicBrand/><main className="member-shell"><aside className="member-sidebar"><b>{safeText(member?.name)||safeText(user.name)}</b><span>{safeText(member?.membershipId)||safeText(user.membershipId)||'Membership pending'}</span><button onClick={()=>setApplicationOpen(false)}>Dashboard</button><button onClick={()=>setApplicationOpen(true)} disabled={member?.status!=='Approved'}>Apply as a Candidate</button><button onClick={logout}>Logout</button></aside><section className="member-content"><PageHeader title="Member Dashboard" subtitle="Your membership and election information"/>{error&&<div className="alert error">{error}</div>}<div className="stat-grid"><div className="stat-card"><div className="stat-icon green"><UserCheck/></div><div><span>Membership Status</span><strong>{safeText(member?.status)||'Pending'}</strong></div></div><div className="stat-card"><div className="stat-icon blue"><Vote/></div><div><span>Voting Status</span><strong>{voteReceipt?'Submitted':(data?.election?.status==='Open'?'Ballot Available':safeText(data?.election?.status)||'Pending')}</strong></div></div><div className="stat-card"><div className="stat-icon orange"><UserPlus/></div><div><span>Candidate Applications</span><strong>{applications.length}</strong></div></div></div>{voteReceipt&&<section className="panel success-state"><CheckCircle2/><h3>Ballot Submitted</h3><p>Confidential receipt</p><b>{voteReceipt}</b></section>}{voteData&&<section className="panel"><h3>{safeText(voteData.election?.name)}</h3>{(voteData.positions||[]).map(position=><div className="ballot-position" key={position.id}><div className="position-title"><h3>{safeText(position.name)}</h3></div><div className="candidate-grid">{(position.candidates||[]).map(candidate=><label className={`candidate-card ${voteSelections[position.id]===candidate.id?'selected':''}`} key={candidate.id}><input type="radio" name={`member-position-${position.id}`} checked={Number(voteSelections[position.id])===candidate.id} onChange={()=>setVoteSelections({...voteSelections,[position.id]:candidate.id})}/><b>{safeText(candidate.name)}</b></label>)}</div></div>)}<div className="form-actions"><button className="primary" onClick={submitBallot}>Submit Final Ballot</button></div></section>}<section className="panel"><h3>Candidate Applications</h3>{applications.length?applications.map(a=><div className="election-row" key={a.id}><div><b>{safeText(a.position)}</b><span>{safeText(a.status)}</span></div><span className={`badge ${statusClass(a.status)}`}>{safeText(a.status)}</span></div>):<p>You have not submitted a candidate application.</p>}</section>{applicationOpen&&<Modal title="Candidate Application" onClose={()=>setApplicationOpen(false)}><form className="form-grid" onSubmit={submitCandidate}><label>Phone number<input required value={application.phone} onChange={e=>setApplication({...application,phone:e.target.value})}/></label><label>Email address<input required type="email" value={application.email} onChange={e=>setApplication({...application,email:e.target.value})}/></label><label className="span-2">Position<select required value={application.positionId} onChange={e=>setApplication({...application,positionId:e.target.value})}><option value="">Select position</option>{positions.map(p=><option value={p.id} key={p.id}>{safeText(p.name)}</option>)}</select></label><label className="span-2">Biography<textarea value={application.biography} onChange={e=>setApplication({...application,biography:e.target.value})}/></label><label className="span-2">Manifesto<textarea value={application.manifesto} onChange={e=>setApplication({...application,manifesto:e.target.value})}/></label><label className="span-2">Supporting documents<input type="file" accept=".pdf,.jpg,.jpeg,.png" multiple onChange={e=>setDocuments(e.target.files)}/></label><label className="span-2 declaration"><input type="checkbox" checked={application.declaration} onChange={e=>setApplication({...application,declaration:e.target.checked})}/> I declare that the information is true and complete.</label><div className="form-actions"><button type="button" className="secondary" onClick={()=>setApplicationOpen(false)}>Cancel</button><button className="primary">Submit Application</button></div></form></Modal>}</section></main><PublicFooter/></>;
-}
-
 export default function App() {
   const getStoredUser = () => {
     try {
-      const stored = localStorage.getItem('lofa-user') || sessionStorage.getItem('lofa-user');
-      const token = localStorage.getItem('lofa-token') || sessionStorage.getItem('lofa-token');
-      if (!stored || !token) return null;
-      return JSON.parse(stored);
+      for (const storage of [localStorage, sessionStorage]) {
+        const stored = storage.getItem('lofa-user');
+        const token = storage.getItem('lofa-token');
+        if (!stored || !token) continue;
+        const user = JSON.parse(stored);
+        if (['admin','superadmin'].includes(user.role)) return user;
+      }
+      localStorage.removeItem('lofa-member-token');
+      localStorage.removeItem('lofa-member-user');
+      return null;
     } catch {
       return null;
     }
@@ -655,8 +702,7 @@ export default function App() {
   }, [user]);
   const path=window.location.pathname;
   if(path==='/' || path.startsWith('/public')) return <PublicShell />;
-  if(path.startsWith('/login')) return <Login onLogin={setUser}/>;
-  if(path.startsWith('/member')) return <MemberPortal />;
+  if(path.startsWith('/login')||path.startsWith('/member')) return <Login/>;
   const logout=()=>{
     localStorage.removeItem('lofa-token');
     localStorage.removeItem('lofa-user');
@@ -664,7 +710,7 @@ export default function App() {
     sessionStorage.removeItem('lofa-user');
     setUser(null);
   };
-  if(!user) return <Login onLogin={setUser}/>;
+  if(!user) return <Login/>;
   const render=()=>{switch(page){case'Dashboard':return<Dashboard setPage={setPage}/>;case'Member Registration':return<Members/>;case'Candidate Registration':return<Candidates/>;case'Position Management':return<Positions/>;case'Election Management':return<Elections/>;case'Election & Voting':return<Ballot/>;case'Live Results':return<Results/>;case'Final Results':return<Results final/>;case'Contact Messages':return<ContactMessages/>;default:return<GenericPage name={page}/>}};
   const initials=safeText(user?.name).split(' ').filter(Boolean).map(x=>x[0]).join('').slice(0,2).toUpperCase()||'EA';
   const unreadCount=notifications.filter(item=>!item?.read).length;

@@ -89,5 +89,192 @@ test('health and public candidates endpoints work', async t => {
     headers: { Authorization: `Bearer ${loginBody.token}` },
   }).then(r => r.json());
   assert.ok(updatedMessages[0].readAt);
+
+  const request = (path, { method = 'GET', body, token } = {}) => fetch(`http://127.0.0.1:${port}${path}`, {
+    method,
+    headers: {
+      ...(body instanceof FormData ? {} : body ? { 'Content-Type': 'application/json' } : {}),
+      ...(token ? { Authorization: `Bearer ${token}` } : {}),
+    },
+    body: body instanceof FormData ? body : body ? JSON.stringify(body) : undefined,
+  });
+  const memberLogin = await request('/api/auth/login', {
+    method: 'POST',
+    body: { email: 'mary@example.com', password: 'Member@123' },
+  });
+  assert.equal(memberLogin.status, 401);
+
+  const unscheduledRegistration = await request('/api/public/member-applications', {
+    method: 'POST',
+    body: { name: 'New Member' },
+  });
+  assert.equal(unscheduledRegistration.status, 409);
+  const unscheduledCandidate = await request('/api/public/candidate-applications/verify', {
+    method: 'POST',
+    body: { membershipId: 'LSA-2026-001', email: 'mary@example.com', dateOfBirth: '1998-02-14' },
+  });
+  assert.equal(unscheduledCandidate.status, 409);
+  assert.equal((await request('/api/public/voting/verify', {
+    method: 'POST',
+    body: { membershipId: 'LSA-2026-001', email: 'wrong@example.com', dateOfBirth: '1998-02-14' },
+  })).status, 403);
+
+  const offsetDate = days => {
+    const date = new Date();
+    date.setUTCDate(date.getUTCDate() + days);
+    return date.toISOString().slice(0, 10);
+  };
+  const saveSchedule = (stage, values) => request(`/api/election-schedules/${stage}`, {
+    method: 'PUT',
+    token: loginBody.token,
+    body: values,
+  });
+  const registrationSchedule = {
+    openDate: offsetDate(-1),
+    openTime: '00:00',
+    closeDate: offsetDate(1),
+    closeTime: '23:59',
+  };
+  const savedRegistration = await saveSchedule('registration', registrationSchedule);
+  assert.equal(savedRegistration.status, 200);
+
+  const missingDateOfBirth = await request('/api/public/member-applications', {
+    method: 'POST',
+    body: {
+      name: 'Missing Date of Birth',
+      gender: 'Female',
+      phone: '+231 770 123 000',
+      email: 'missingdob@example.com',
+      county: 'Lofa',
+      institution: 'University of Liberia',
+    },
+  });
+  assert.equal(missingDateOfBirth.status, 400);
+
+  const memberApplication = await request('/api/public/member-applications', {
+    method: 'POST',
+    body: {
+      name: 'Verified Test Member',
+      gender: 'Female',
+      dateOfBirth: '1995-04-12',
+      phone: '+231 770 123 456',
+      email: 'newmember@example.com',
+      county: 'Lofa',
+      district: 'Voinjama',
+      institution: 'University of Liberia',
+    },
+  });
+  assert.equal(memberApplication.status, 201);
+  const memberApplicationBody = await memberApplication.json();
+  assert.ok(memberApplicationBody.reference);
+  const savedMember = await request('/api/members/3', {
+    method: 'PUT',
+    token: loginBody.token,
+    body: { status: 'Approved' },
+  });
+  assert.equal(savedMember.status, 200);
+  const savedMemberBody = await savedMember.json();
+  assert.ok(savedMemberBody.membershipId);
+  assert.equal(savedMemberBody.dateOfBirth, '1995-04-12');
+  assert.equal((await request('/api/auth/login', {
+    method: 'POST',
+    body: { email: 'newmember@example.com', password: 'Member@123' },
+  })).status, 401);
+
+  const closedRegistration = await saveSchedule('registration', {
+    openDate: '2020-01-01',
+    openTime: '00:00',
+    closeDate: '2020-01-02',
+    closeTime: '00:00',
+  });
+  assert.equal(closedRegistration.status, 200);
+  const activeCandidateSchedule = await saveSchedule('candidate', {
+    openDate: offsetDate(-1),
+    openTime: '00:00',
+    closeDate: offsetDate(1),
+    closeTime: '23:59',
+  });
+  assert.equal(activeCandidateSchedule.status, 200);
+
+  const wrongCandidateIdentity = await request('/api/public/candidate-applications/verify', {
+    method: 'POST',
+    body: { membershipId: savedMemberBody.membershipId, email: 'wrong@example.com', dateOfBirth: '1995-04-12' },
+  });
+  assert.equal(wrongCandidateIdentity.status, 403);
+  const candidateVerification = await request('/api/public/candidate-applications/verify', {
+    method: 'POST',
+    body: { membershipId: savedMemberBody.membershipId, email: savedMemberBody.email, dateOfBirth: '1995-04-12' },
+  });
+  assert.equal(candidateVerification.status, 200);
+  const candidateVerificationBody = await candidateVerification.json();
+  assert.ok(candidateVerificationBody.token);
+
+  const candidateApplicationForm = new FormData();
+  candidateApplicationForm.set('positionId', '2');
+  candidateApplicationForm.set('biography', 'A verified candidate biography.');
+  candidateApplicationForm.set('manifesto', 'A verified candidate manifesto.');
+  candidateApplicationForm.set('declaration', 'true');
+  const candidateApplication = await request('/api/public/candidate-applications', {
+    method: 'POST',
+    token: candidateVerificationBody.token,
+    body: candidateApplicationForm,
+  });
+  assert.equal(candidateApplication.status, 201);
+  const candidateApplicationBody = await candidateApplication.json();
+  assert.match(candidateApplicationBody.applicationId, /^LSA-C-\d{4}-[A-F0-9]{8}$/);
+  assert.equal(candidateApplicationBody.status, 'Pending');
+  assert.equal((await request('/api/public/candidate-applications', {
+    method: 'POST',
+    token: candidateVerificationBody.token,
+    body: candidateApplicationForm,
+  })).status, 409);
+
+  const candidateStatus = await request(`/api/public/candidate-application-status/${candidateApplicationBody.applicationId}`);
+  assert.equal(candidateStatus.status, 200);
+  assert.equal((await candidateStatus.json()).status, 'Pending');
+  const approveCandidate = await request('/api/candidates/3', {
+    method: 'PUT',
+    token: loginBody.token,
+    body: { status: 'Approved' },
+  });
+  assert.equal(approveCandidate.status, 200);
+
+  const administratorCandidate = new FormData();
+  administratorCandidate.set('name', 'Secretary Candidate');
+  administratorCandidate.set('membershipId', 'LSA-2026-001');
+  administratorCandidate.set('positionId', '3');
+  administratorCandidate.set('declaration', 'true');
+  administratorCandidate.set('manifesto', 'Serving our students.');
+  const thirdPositionCandidate = await request('/api/candidates', {
+    method: 'POST',
+    token: loginBody.token,
+    body: administratorCandidate,
+  });
+  assert.equal(thirdPositionCandidate.status, 201);
+
+  const voterVerification = await request('/api/public/voting/verify', {
+    method: 'POST',
+    body: { membershipId: 'LSA-2026-001', email: 'mary@example.com', dateOfBirth: '1998-02-14' },
+  });
+  assert.equal(voterVerification.status, 200);
+  const voterVerificationBody = await voterVerification.json();
+  assert.equal(voterVerificationBody.positions.length, 3);
+  const incompleteBallot = await request('/api/public/voting/submit', {
+    method: 'POST',
+    token: voterVerificationBody.token,
+    body: { selections: { 1: 1 } },
+  });
+  assert.equal(incompleteBallot.status, 400);
+  const completeBallot = await request('/api/public/voting/submit', {
+    method: 'POST',
+    token: voterVerificationBody.token,
+    body: { selections: { 1: 1, 2: 3, 3: 4 } },
+  });
+  assert.equal(completeBallot.status, 201);
+  assert.ok((await completeBallot.json()).receipt);
+  assert.equal((await request('/api/public/voting/verify', {
+    method: 'POST',
+    body: { membershipId: 'LSA-2026-001', email: 'mary@example.com', dateOfBirth: '1998-02-14' },
+  })).status, 409);
 });
 

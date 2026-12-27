@@ -58,14 +58,56 @@ app.get('/api/uploads/:filename', auth(), (req, res) => {
 });
 
 const now = () => new Date().toISOString();
+const scheduleBounds = schedule => {
+  if (!schedule?.openDate || !schedule?.closeDate) return null;
+  const start = new Date(`${schedule.openDate}T${schedule.openTime || '00:00'}:00`);
+  const end = new Date(`${schedule.closeDate}T${schedule.closeTime || '23:59'}:00`);
+  if (!Number.isFinite(start.getTime()) || !Number.isFinite(end.getTime()) || start > end) return null;
+  return { start: start.getTime(), end: end.getTime() };
+};
+const scheduleIsOpen = schedule => {
+  const bounds = scheduleBounds(schedule);
+  return Boolean(bounds && Date.now() >= bounds.start && Date.now() <= bounds.end);
+};
+const scheduleStatus = schedule => {
+  const bounds = scheduleBounds(schedule);
+  if (!bounds) return 'Draft';
+  if (Date.now() < bounds.start) return 'Scheduled';
+  if (Date.now() > bounds.end) return 'Closed';
+  return 'Open';
+};
+const validDateOfBirth = value => {
+  const date = String(value || '').slice(0, 10);
+  const parsed = new Date(`${date}T00:00:00Z`);
+  return /^\d{4}-\d{2}-\d{2}$/.test(date) &&
+    Number.isFinite(parsed.getTime()) &&
+    parsed.toISOString().slice(0, 10) === date &&
+    date < new Date().toISOString().slice(0, 10);
+};
+const identityMatchesMember = (body, member) =>
+  member &&
+  member.status === 'Approved' &&
+  String(member.membershipId || '').trim().toLowerCase() === String(body.membershipId || '').trim().toLowerCase() &&
+  String(member.email || '').trim().toLowerCase() === String(body.email || '').trim().toLowerCase() &&
+  String(member.dateOfBirth || '').slice(0, 10) === String(body.dateOfBirth || '').slice(0, 10);
+const identityVerifyLimiter = rateLimit({ windowMs: 15 * 60 * 1000, limit: 10, standardHeaders: true, legacyHeaders: false });
+const openElection = () => state.elections.find(election => {
+  const start = election.startDate ? new Date(election.startDate).getTime() : NaN;
+  const end = election.endDate ? new Date(election.endDate).getTime() : NaN;
+  return election.status === 'Open' &&
+    Number.isFinite(start) &&
+    Number.isFinite(end) &&
+    Date.now() >= start &&
+    Date.now() <= end;
+});
 const demoPassword = bcrypt.hashSync('Admin@123', 10);
 const state = {
   users: [
     { id: 1, name: 'Election Administrator', email: 'admin@lofa.org', password: demoPassword, role: 'superadmin' },
   ],
   members: [
-    { id: 1, name: 'Mary G. Kollie', membershipId: 'LSA-2026-001', gender: 'Female', phone: '+231 770 111 222', email: 'mary@example.com', county: 'Lofa', district: 'Zorzor', institution: 'University of Liberia', course: 'Political Science', year: '4th', status: 'Approved', registrationDate: '2026-11-10' },
-    { id: 2, name: 'Joseph K. Mulbah', membershipId: 'LSA-2026-002', gender: 'Male', phone: '+231 775 333 444', email: 'joseph@example.com', county: 'Lofa', district: 'Voinjama', institution: 'Cuttington University', course: 'Public Administration', year: '3rd', status: 'Approved', registrationDate: '2026-11-12' },
+    { id: 1, name: 'Mary G. Kollie', membershipId: 'LSA-2026-001', gender: 'Female', dateOfBirth: '1998-02-14', phone: '+231 770 111 222', email: 'mary@example.com', county: 'Lofa', district: 'Zorzor', institution: 'University of Liberia', course: 'Political Science', year: '4th', status: 'Approved', registrationDate: '2026-11-10' },
+    { id: 2, name: 'Joseph K. Mulbah', membershipId: 'LSA-2026-002', gender: 'Male', dateOfBirth: '1997-11-03', phone: '+231 775 333 444', email: 'joseph@example.com', county: 'Lofa', district: 'Voinjama', institution: 'Cuttington University', course: 'Public Administration', year: '3rd', status: 'Approved', registrationDate: '2026-11-12' },
   ],
   positions: [
     { id: 1, name: 'President', order: 1, selection: 'One candidate', status: 'Active' },
@@ -90,19 +132,6 @@ const state = {
     election: { name: '2026 Lofa Students Association Election', description: '', openDate: '2026-12-20', openTime: '08:00', closeDate: '2026-12-30', closeTime: '18:00', timezone: 'Africa/Monrovia', positionIds: [1,2,3], candidateIds: [1,2], eligibleMemberIds: [1,2], status: 'Draft', finalized: false },
   },
 };
-
-for (const member of state.members) {
-  state.users.push({
-    id: state.users.length + 1,
-    name: member.name,
-    email: member.email,
-    membershipId: member.membershipId,
-    password: bcrypt.hashSync('Member@123', 10),
-    role: 'member',
-    memberId: member.id,
-    activated: true,
-  });
-}
 
 async function initPostgres() {
   if (!pool) return;
@@ -179,6 +208,12 @@ async function initPostgres() {
     if (snapshot.notifications) state.notifications = snapshot.notifications;
     if (snapshot.schedules) state.schedules = snapshot.schedules;
   }
+  const userCount = state.users.length;
+  state.users = state.users.filter(user => ['admin', 'superadmin'].includes(user.role));
+  state.members.forEach(member => {
+    if (member.dateOfBirth) member.dateOfBirth = String(member.dateOfBirth).slice(0, 10);
+  });
+  if (state.users.length !== userCount) await persistState();
 }
 
 async function persistState() {
@@ -211,6 +246,9 @@ function auth(requiredRole) {
     if (!token) return res.status(401).json({ error: 'Authentication required' });
     try {
       req.user = jwt.verify(token, JWT_SECRET);
+      if (!['admin', 'superadmin'].includes(req.user.role)) {
+        return res.status(403).json({ error: 'Member accounts are not supported. Verify your membership on the public page.' });
+      }
       const roles = Array.isArray(requiredRole) ? requiredRole : (requiredRole ? [requiredRole] : null);
       if (roles) {
         const allowed = roles.includes(req.user.role) ||
@@ -219,6 +257,20 @@ function auth(requiredRole) {
       }
       next();
     } catch { res.status(401).json({ error: 'Invalid or expired session' }); }
+  };
+}
+
+function publicToken(purpose) {
+  return (req, res, next) => {
+    const header = req.headers.authorization || '';
+    const token = header.startsWith('Bearer ') ? header.slice(7) : '';
+    try {
+      req.publicClaims = jwt.verify(token, JWT_SECRET);
+    } catch {
+      return res.status(401).json({ error: 'Identity verification has expired. Verify your membership again.' });
+    }
+    if (req.publicClaims.purpose !== purpose) return res.status(403).json({ error: 'Complete the required identity verification first.' });
+    next();
   };
 }
 
@@ -255,7 +307,7 @@ app.get('/api/public/elections', (_req, res) => {
 });
 
 app.get('/api/public/timetable', (_req, res) => {
-  res.json({ schedules: state.schedules, elections: state.elections.map(e => ({
+  res.json({ schedules: state.schedules, registrationOpen: scheduleIsOpen(state.schedules.registration), candidateRegistrationOpen: scheduleIsOpen(state.schedules.candidate), elections: state.elections.map(e => ({
     id: e.id,
     name: e.name,
     status: e.status,
@@ -309,18 +361,17 @@ app.post('/api/public/contact-messages', (req, res) => {
   res.status(201).json({ message: 'Your message has been sent to the election committee.' });
 });
 
-app.post('/api/public/member-applications', passportUpload.single('passport'), (req, res) => {
-  const body = req.body || {};
-  const registration = state.schedules.registration;
-  if (registration.openDate && registration.closeDate) {
-    const open = new Date(`${registration.openDate}T${registration.openTime || '00:00'}:00`);
-    const close = new Date(`${registration.closeDate}T${registration.closeTime || '23:59'}:00`);
-    if (Date.now() < open.getTime()) return res.status(409).json({ error: 'Membership registration is not open yet.' });
-    if (Date.now() > close.getTime()) return res.status(409).json({ error: 'Membership registration is closed.' });
+app.post('/api/public/member-applications', (req, res, next) => {
+  if (!scheduleIsOpen(state.schedules.registration)) {
+    return res.status(409).json({ error: 'Member registration is not currently scheduled. Please check the election timetable.' });
   }
-  if (!body.name || !body.phone || !body.email || !body.gender || !body.county || !body.institution) {
+  passportUpload.single('passport')(req, res, next);
+}, (req, res) => {
+  const body = req.body || {};
+  if (!body.name || !body.phone || !body.email || !body.gender || !body.dateOfBirth || !body.county || !body.institution) {
     return res.status(400).json({ error: 'Please complete all required fields.' });
   }
+  if (!validDateOfBirth(body.dateOfBirth)) return res.status(400).json({ error: 'Please provide a valid date of birth in the past.' });
   if (state.members.some(member => String(member.email || '').toLowerCase() === String(body.email).toLowerCase())) {
     return res.status(409).json({ error: 'An application or membership already exists for this email.' });
   }
@@ -346,15 +397,18 @@ app.post('/api/public/member-applications', passportUpload.single('passport'), (
   };
   state.members.push(member);
   audit(`Public member application submitted: ${member.name}`, 'Public Visitor');
-  persistState();
-  state.notifications.unshift({
+  const notification = {
     id: state.notifications.length + 1,
     role: 'admin',
+    type: 'member-application',
     title: 'New member application',
     message: `${member.name} submitted a membership application.`,
     read: false,
     time: now(),
-  });
+  };
+  state.notifications.unshift(notification);
+  io.emit('notification', notification);
+  persistState();
   res.status(201).json({ reference, status: 'Pending', message: 'Application submitted successfully.' });
 });
 
@@ -370,14 +424,146 @@ app.get('/api/public/member-status/:reference', (req, res) => {
   });
 });
 
+app.post('/api/public/candidate-applications/verify', identityVerifyLimiter, (req, res) => {
+  if (!scheduleIsOpen(state.schedules.candidate)) {
+    return res.status(409).json({ error: 'Candidate registration is not currently scheduled. Please check the election timetable.' });
+  }
+  const member = state.members.find(item =>
+    String(item.membershipId || '').trim().toLowerCase() === String(req.body?.membershipId || '').trim().toLowerCase()
+  );
+  if (!validDateOfBirth(req.body?.dateOfBirth) || !identityMatchesMember(req.body, member)) {
+    return res.status(403).json({ error: 'The membership details could not be verified. Check your email, Membership ID, and date of birth.' });
+  }
+  const token = jwt.sign({ purpose: 'candidate-application', memberId: member.id }, JWT_SECRET, { expiresIn: '15m' });
+  res.json({
+    token,
+    member: { name: member.name, membershipId: member.membershipId, email: member.email, phone: member.phone || '' },
+    positions: state.positions.filter(position => position.status === 'Active').map(({ id, name }) => ({ id, name })),
+  });
+});
+
+app.post('/api/public/candidate-applications', publicToken('candidate-application'), (req, res, next) => {
+  if (!scheduleIsOpen(state.schedules.candidate)) return res.status(409).json({ error: 'Candidate registration is not currently scheduled.' });
+  candidateUpload.array('documents', 5)(req, res, next);
+}, (req, res) => {
+  const member = state.members.find(item => item.id === req.publicClaims.memberId && item.status === 'Approved');
+  if (!member) return res.status(403).json({ error: 'Only approved registered members may apply as candidates.' });
+  const position = state.positions.find(item => item.id === Number(req.body.positionId) && item.status === 'Active');
+  if (!position) return res.status(400).json({ error: 'Please select an active position.' });
+  if (req.body.declaration !== 'true') return res.status(400).json({ error: 'Candidate declaration is required.' });
+  if (state.candidates.some(candidate =>
+    String(candidate.membershipId || '').toLowerCase() === String(member.membershipId || '').toLowerCase() &&
+    candidate.positionId === position.id
+  )) return res.status(409).json({ error: 'You have already applied for this position.' });
+
+  const documents = (req.files || []).map(file => ({ name: file.originalname, url: `/api/uploads/${file.filename}`, type: file.mimetype }));
+  const candidate = {
+    id: state.candidates.length + 1,
+    applicationId: `LSA-C-${new Date().getFullYear()}-${crypto.randomBytes(4).toString('hex').toUpperCase()}`,
+    name: member.name,
+    membershipId: member.membershipId,
+    email: member.email,
+    phone: member.phone || '',
+    positionId: position.id,
+    position: position.name,
+    biography: String(req.body.biography || '').trim(),
+    manifesto: String(req.body.manifesto || '').trim(),
+    status: 'Pending',
+    source: 'member',
+    declaration: true,
+    documents,
+    submittedAt: now(),
+  };
+  state.candidates.push(candidate);
+  audit(`Candidate application submitted: ${candidate.name} (${candidate.applicationId})`, 'Public Member');
+  const notification = {
+    id: state.notifications.length + 1,
+    role: 'admin',
+    type: 'candidate-application',
+    title: 'New candidate application',
+    message: `${candidate.name} applied for ${position.name}. Application ID: ${candidate.applicationId}`,
+    read: false,
+    time: now(),
+  };
+  state.notifications.unshift(notification);
+  persistState();
+  io.emit('notification', notification);
+  res.status(201).json({ applicationId: candidate.applicationId, status: candidate.status });
+});
+
+app.get('/api/public/candidate-application-status/:applicationId', (req, res) => {
+  const candidate = state.candidates.find(item => String(item.applicationId || '').toUpperCase() === String(req.params.applicationId || '').toUpperCase());
+  if (!candidate) return res.status(404).json({ error: 'Candidate application ID not found.' });
+  res.json({
+    applicationId: candidate.applicationId,
+    name: candidate.name,
+    position: candidate.position,
+    status: candidate.status,
+    correction: candidate.correction || null,
+  });
+});
+
+app.post('/api/public/voting/verify', identityVerifyLimiter, (req, res) => {
+  const election = openElection();
+  if (!election) return res.status(409).json({ error: 'Voting is not currently open.' });
+  const member = state.members.find(item =>
+    String(item.membershipId || '').trim().toLowerCase() === String(req.body?.membershipId || '').trim().toLowerCase()
+  );
+  if (!validDateOfBirth(req.body?.dateOfBirth) || !identityMatchesMember(req.body, member)) {
+    return res.status(403).json({ error: 'The membership details could not be verified. Check your email, Membership ID, and date of birth.' });
+  }
+  if (state.authorizations.some(item => item.electionId === election.id && item.memberId === member.id && item.consumed)) {
+    return res.status(409).json({ error: 'A ballot has already been submitted for this member.' });
+  }
+  const positions = election.positions.map(id => state.positions.find(position => position.id === id)).filter(Boolean)
+    .sort((a, b) => a.order - b.order)
+    .map(position => ({
+      id: position.id,
+      name: position.name,
+      selection: position.selection,
+      candidates: state.candidates.filter(candidate => candidate.positionId === position.id && candidate.status === 'Approved')
+        .map(({ id, name, biography, manifesto }) => ({ id, name, biography, manifesto })),
+    }));
+  if (positions.some(position => !position.candidates.length)) {
+    return res.status(409).json({ error: 'The ballot is not ready because one or more positions have no approved candidates.' });
+  }
+  const token = jwt.sign({ purpose: 'public-vote', memberId: member.id, electionId: election.id }, JWT_SECRET, { expiresIn: '15m' });
+  res.json({ token, election: { id: election.id, name: election.name }, positions });
+});
+
+app.post('/api/public/voting/submit', publicToken('public-vote'), (req, res) => {
+  const election = openElection();
+  if (!election || election.id !== req.publicClaims.electionId) return res.status(409).json({ error: 'Voting is no longer open for this election.' });
+  const member = state.members.find(item => item.id === req.publicClaims.memberId && item.status === 'Approved');
+  if (!member) return res.status(403).json({ error: 'This member is not eligible to vote.' });
+  if (state.authorizations.some(item => item.electionId === election.id && item.memberId === member.id && item.consumed)) {
+    return res.status(409).json({ error: 'A ballot has already been submitted for this member.' });
+  }
+  const selections = req.body?.selections || {};
+  for (const positionId of election.positions) {
+    const position = state.positions.find(item => item.id === positionId);
+    if (!position) return res.status(400).json({ error: 'Election ballot contains an invalid position.' });
+    const candidateId = Number(selections[String(positionId)]);
+    const valid = state.candidates.some(candidate =>
+      candidate.id === candidateId && candidate.positionId === positionId && candidate.status === 'Approved'
+    );
+    if (!valid) return res.status(400).json({ error: `Select an approved candidate for ${position.name}.` });
+  }
+  const receipt = `LSA-${crypto.randomBytes(8).toString('hex').toUpperCase()}`;
+  const ballot = { id: state.ballots.length + 1, electionId: election.id, memberId: null, selections, receipt, submittedAt: now() };
+  state.ballots.push(ballot);
+  state.authorizations.push({ electionId: election.id, memberId: member.id, consumed: true, ballotId: ballot.id });
+  audit(`Anonymous ballot submitted for ${election.name}`, 'Verified Member', 'security');
+  persistState();
+  io.emit('results-update', { electionId: election.id });
+  res.status(201).json({ receipt, message: 'Your ballot was submitted successfully.' });
+});
+
 app.post('/api/auth/login', async (req, res) => {
   const { email, password } = req.body;
   const login = String(email || '').toLowerCase();
-  const user = state.users.find(u =>
-    u.email.toLowerCase() === login ||
-    String(u.membershipId || '').toLowerCase() === login
-  );
-  if (!user || !await bcrypt.compare(password || '', user.password)) return res.status(401).json({ error: 'Invalid email or password' });
+  const user = state.users.find(u => String(u.email || '').toLowerCase() === login);
+  if (!user || !['admin', 'superadmin'].includes(user.role) || !await bcrypt.compare(password || '', user.password)) return res.status(401).json({ error: 'Invalid administrator email or password' });
   const token = jwt.sign({ id: user.id, name: user.name, email: user.email, role: user.role, memberId: user.memberId || null, membershipId: user.membershipId || null }, JWT_SECRET, { expiresIn: '8h' });
   res.cookie('lofa_session', token, { httpOnly: true, sameSite: 'lax', secure: process.env.NODE_ENV === 'production', maxAge: 8 * 60 * 60 * 1000 });
   res.json({ token, user: { id: user.id, name: user.name, email: user.email, role: user.role } });
@@ -389,24 +575,7 @@ app.post('/api/auth/logout', auth(), (req, res) => {
   res.clearCookie('lofa_session');
   res.json({ success: true });
 });
-app.post('/api/auth/activate', async (req, res) => {
-  const { membershipId, email, password } = req.body;
-  if (!password || password.length < 8) return res.status(400).json({ error: 'Password must be at least 8 characters.' });
-  const member = state.members.find(m =>
-    m.status === 'Approved' &&
-    (String(m.membershipId || '').toLowerCase() === String(membershipId || '').toLowerCase() ||
-     String(m.email || '').toLowerCase() === String(email || '').toLowerCase())
-  );
-  if (!member) return res.status(404).json({ error: 'Approved member account not found.' });
-  let user = state.users.find(u => u.memberId === member.id);
-  if (!user) {
-    user = { id: state.users.length + 1, name: member.name, email: member.email, membershipId: member.membershipId, role: 'member', memberId: member.id };
-    state.users.push(user);
-  }
-  user.password = await bcrypt.hash(password, 10);
-  user.activated = true;
-  res.json({ message: 'Account activated. You can now sign in.', membershipId: member.membershipId });
-});
+app.post('/api/auth/activate', (_req, res) => res.status(410).json({ error: 'Member accounts are not supported. Use public identity verification to apply or vote.' }));
 
 app.post('/api/auth/password-reset/request', async (req, res) => {
   const email = String(req.body.email || '').toLowerCase();
@@ -429,15 +598,6 @@ app.post('/api/auth/password-reset', async (req, res) => {
   audit(`Password reset completed`, user.name, 'security');
   persistState();
   res.json({ message: 'Password updated successfully.' });
-});
-
-app.get('/api/member/me', auth(), (req, res) => {
-  const memberId = req.user.memberId;
-  const member = memberId ? state.members.find(m => m.id === memberId) : null;
-  if (!member && req.user.role !== 'admin') return res.status(404).json({ error: 'Member profile not found' });
-  if (!member) return res.json({ member: null, candidateApplications: [], election: state.elections[0] || null });
-  const candidateApplications = state.candidates.filter(c => c.membershipId === member.membershipId);
-  res.json({ member, candidateApplications, election: state.elections[0] || null });
 });
 
 app.get('/api/dashboard', auth(['admin', 'superadmin', 'committee']), (_req, res) => {
@@ -486,25 +646,15 @@ app.get('/api/members', auth(['admin', 'superadmin', 'committee']), (req, res) =
   res.json(state.members.filter(m => !q || [m.name, m.membershipId, m.email, m.county].some(v => String(v || '').toLowerCase().includes(q))));
 });
 app.post('/api/members', auth(['admin', 'superadmin']), (req, res) => {
-  const required = ['name', 'phone', 'email', 'gender', 'county', 'institution'];
+  if (!scheduleIsOpen(state.schedules.registration)) return res.status(409).json({ error: 'Member registration is not currently scheduled.' });
+  const required = ['name', 'phone', 'email', 'gender', 'dateOfBirth', 'county', 'institution'];
   const missing = required.filter(field => !String(req.body[field] || '').trim());
   if (missing.length) return res.status(400).json({ error: `Missing required fields: ${missing.join(', ')}` });
+  if (!validDateOfBirth(req.body.dateOfBirth)) return res.status(400).json({ error: 'Please provide a valid date of birth in the past.' });
   const seq = state.members.length + 1;
-  const member = { id: seq, ...req.body, membershipId: req.body.membershipId || `LSA-2026-${String(seq).padStart(3, '0')}`, status: req.body.status || 'Approved', registrationDate: req.body.registrationDate || now().slice(0, 10) };
+  const member = { id: seq, ...req.body, dateOfBirth: String(req.body.dateOfBirth).slice(0, 10), membershipId: req.body.membershipId || `LSA-${new Date().getFullYear()}-${String(seq).padStart(3, '0')}`, status: req.body.status || 'Approved', registrationDate: req.body.registrationDate || now().slice(0, 10) };
   if (state.members.some(m => String(m.membershipId).toLowerCase() === String(member.membershipId).toLowerCase()) || state.members.some(m => String(m.email || '').toLowerCase() === String(member.email || '').toLowerCase())) return res.status(409).json({ error: 'Duplicate member ID or email' });
   state.members.push(member);
-  if (member.status === 'Approved' && !state.users.some(u => String(u.email || '').toLowerCase() === String(member.email || '').toLowerCase())) {
-    state.users.push({
-      id: state.users.length + 1,
-      name: member.name,
-      email: member.email,
-      membershipId: member.membershipId,
-      password: bcrypt.hashSync('Member@123', 10),
-      role: 'member',
-      memberId: member.id,
-      activated: false,
-    });
-  }
   audit(`Member registered: ${member.name}`, req.user.name);
   persistState();
   res.status(201).json(member);
@@ -518,52 +668,21 @@ app.put('/api/members/:id', auth(['admin', 'superadmin']), (req, res) => {
   if (req.body.membershipId && state.members.some((member, index) => index !== i && String(member.membershipId || '').toLowerCase() === String(req.body.membershipId).toLowerCase())) {
     return res.status(409).json({ error: 'Duplicate membership ID' });
   }
-  const previousStatus = state.members[i].status;
-  state.members[i] = { ...state.members[i], ...req.body };
+  const updatedMember = { ...state.members[i], ...req.body };
+  if (updatedMember.dateOfBirth && !validDateOfBirth(updatedMember.dateOfBirth)) return res.status(400).json({ error: 'Please provide a valid date of birth in the past.' });
+  if (updatedMember.dateOfBirth) updatedMember.dateOfBirth = String(updatedMember.dateOfBirth).slice(0, 10);
+  state.members[i] = updatedMember;
   if (state.members[i].status === 'Approved' && !state.members[i].membershipId) {
     state.members[i].membershipId = `LSA-${new Date().getFullYear()}-${String(state.members[i].id).padStart(3, '0')}`;
-    const existing = state.users.find(u => u.email?.toLowerCase() === state.members[i].email?.toLowerCase());
-    if (!existing) state.users.push({
-      id: state.users.length + 1,
-      name: state.members[i].name,
-      email: state.members[i].email,
-      membershipId: state.members[i].membershipId,
-      password: bcrypt.hashSync('Member@123', 10),
-      role: 'member',
-      memberId: state.members[i].id,
-      activated: false,
-    });
   }
   audit(`Member updated: ${state.members[i].name}`, req.user.name);
-  if (previousStatus !== state.members[i].status) {
-    const statusMessage = state.members[i].status === 'Correction Required'
-      ? `Correction required: ${state.members[i].correction || 'Please review and update your application.'}`
-      : `Your membership application was ${String(state.members[i].status).toLowerCase()}.`;
-    state.notifications.unshift({
-      id: state.notifications.length + 1,
-      role: 'member',
-      recipientId: state.members[i].id,
-      title: `Membership ${String(state.members[i].status).toLowerCase()}`,
-      message: statusMessage,
-      read: false,
-      time: now(),
-    });
-  }
   persistState();
   res.json(state.members[i]);
 });
 
 app.get('/api/candidates', auth(['admin', 'superadmin', 'committee']), (_req, res) => res.json(state.candidates));
-app.post('/api/candidates', auth(['admin', 'superadmin', 'member', 'candidate']), candidateUpload.array('documents', 5), (req, res) => {
+app.post('/api/candidates', auth(['admin', 'superadmin']), candidateUpload.array('documents', 5), (req, res) => {
   const body = { ...req.body, positionId: Number(req.body.positionId), declaration: req.body.declaration === 'true' || req.body.declaration === true };
-  const isAdminSubmission = ['admin', 'superadmin'].includes(req.user.role);
-  const candidateSchedule = state.schedules.candidate;
-  if (!isAdminSubmission && candidateSchedule.openDate && candidateSchedule.closeDate) {
-    const open = new Date(`${candidateSchedule.openDate}T${candidateSchedule.openTime || '00:00'}:00`);
-    const close = new Date(`${candidateSchedule.closeDate}T${candidateSchedule.closeTime || '23:59'}:00`);
-    if (Date.now() < open.getTime()) return res.status(409).json({ error: 'Candidate registration is not open yet.' });
-    if (Date.now() > close.getTime()) return res.status(409).json({ error: 'Candidate registration is closed.' });
-  }
   const documents = (req.files || []).map(file => ({ name: file.originalname, url: `/api/uploads/${file.filename}`, type: file.mimetype }));
   const member = state.members.find(m => String(m.membershipId || '').toLowerCase() === String(body.membershipId || '').toLowerCase());
   if (!member || member.status !== 'Approved') return res.status(400).json({ error: 'Candidate must be an approved registered member' });
@@ -573,21 +692,20 @@ app.post('/api/candidates', auth(['admin', 'superadmin', 'member', 'candidate'])
   if (state.candidates.some(c => String(c.membershipId || '').toLowerCase() === String(member.membershipId || '').toLowerCase() && c.positionId === position.id)) return res.status(409).json({ error: 'Member already nominated for this position' });
   const candidate = {
     id: state.candidates.length + 1,
+    applicationId: `LSA-C-${new Date().getFullYear()}-${crypto.randomBytes(4).toString('hex').toUpperCase()}`,
     ...body,
     name: body.name || member.name,
     position: position.name,
     positionId: position.id,
-    status: isAdminSubmission ? 'Approved' : 'Pending',
-    source: isAdminSubmission ? 'administrator' : 'member',
+    status: 'Approved',
+    source: 'administrator',
     documents,
   };
   state.candidates.push(candidate);
   audit(`Candidate nomination submitted: ${candidate.name}`, req.user.name);
   persistState();
-  if (!isAdminSubmission) {
-    state.notifications.unshift({ id: state.notifications.length + 1, role: 'admin', title: 'New candidate application', message: `${candidate.name} applied for ${position.name}.`, read: false, time: now() });
-    io.emit('notification', { role: 'admin', title: 'New candidate application', message: `${candidate.name} applied for ${position.name}.` });
-  }
+  state.notifications.unshift({ id: state.notifications.length + 1, role: 'admin', title: 'Candidate added by administrator', message: `${candidate.name} was added for ${position.name}.`, read: false, time: now() });
+  io.emit('notification', { role: 'admin', title: 'Candidate added by administrator', message: `${candidate.name} was added for ${position.name}.` });
   res.status(201).json(candidate);
 });
 app.put('/api/candidates/:id', auth(['admin', 'superadmin']), (req, res) => {
@@ -600,28 +718,17 @@ app.put('/api/candidates/:id', auth(['admin', 'superadmin']), (req, res) => {
   state.candidates[i] = { ...state.candidates[i], ...req.body };
   audit(`Candidate updated: ${state.candidates[i].name}`, req.user.name);
   if (req.body.status) {
-    const member = state.members.find(m => m.membershipId === state.candidates[i].membershipId);
-    if (req.body.status === 'Approved' && member) {
-      const user = state.users.find(u => u.memberId === member.id);
-      if (user) user.role = 'candidate';
-    }
-    if (['Rejected', 'Disqualified', 'Correction Required'].includes(req.body.status) && member) {
-      const user = state.users.find(u => u.memberId === member.id);
-      if (user && user.role === 'candidate') user.role = 'member';
-    }
-    const statusMessage = req.body.status === 'Correction Required'
-      ? `Correction required: ${req.body.correction || 'Please review and update your candidate application.'}`
-      : `Your candidate application for ${state.candidates[i].position} is now ${req.body.status.toLowerCase()}.`;
-    state.notifications.unshift({
+    const notification = {
       id: state.notifications.length + 1,
-      role: 'member',
-      recipientId: member?.id,
+      role: 'admin',
+      type: 'candidate-application-update',
       title: `Candidate application ${req.body.status.toLowerCase()}`,
-      message: statusMessage,
+      message: `${state.candidates[i].applicationId || state.candidates[i].name}: ${req.body.status.toLowerCase()}.`,
       read: false,
       time: now(),
-    });
-    io.emit('notification', { role: 'member', title: `Candidate application ${req.body.status.toLowerCase()}`, message: `Your candidate application was ${req.body.status.toLowerCase()}.` });
+    };
+    state.notifications.unshift(notification);
+    io.emit('notification', notification);
   }
   persistState();
   res.json(state.candidates[i]);
@@ -675,6 +782,9 @@ app.get('/api/election-schedules', auth(['admin', 'superadmin', 'committee']), (
 app.put('/api/election-schedules/:stage', auth(['admin', 'superadmin']), (req, res) => {
   const stage = req.params.stage;
   if (!['registration', 'candidate', 'election'].includes(stage)) return res.status(404).json({ error: 'Unknown election stage' });
+  if (['registration', 'candidate'].includes(stage) && !scheduleBounds(req.body)) {
+    return res.status(400).json({ error: 'Set valid opening and closing dates before scheduling this stage.' });
+  }
   if (stage === 'candidate') {
     if (state.schedules.registration.status !== 'Closed') return res.status(409).json({ error: 'Complete and close member registration before candidate registration.' });
     if (state.members.some(m => m.status === 'Pending')) return res.status(409).json({ error: 'All membership applications must be verified before candidate registration.' });
@@ -683,7 +793,11 @@ app.put('/api/election-schedules/:stage', auth(['admin', 'superadmin']), (req, r
     if (state.schedules.candidate.status !== 'Closed') return res.status(409).json({ error: 'Complete and close candidate registration before election preparation.' });
     if (state.candidates.some(c => c.status === 'Pending')) return res.status(409).json({ error: 'All candidate applications must be verified before election preparation.' });
   }
-  state.schedules[stage] = { ...state.schedules[stage], ...req.body, status: stage === 'election' ? 'Scheduled' : 'Open' };
+  state.schedules[stage] = {
+    ...state.schedules[stage],
+    ...req.body,
+    status: stage === 'election' ? 'Scheduled' : scheduleStatus({ ...state.schedules[stage], ...req.body }),
+  };
   audit(`${stage} election schedule saved`, req.user.name);
   persistState();
   io.emit('schedule-update', state.schedules);
@@ -727,45 +841,6 @@ app.post('/api/elections/:id/publish', auth(['superadmin']), (req, res) => {
   persistState();
   io.emit('final-results-published', election);
   res.json(election);
-});
-
-app.get('/api/voting/ballot/:electionId', auth(['member', 'candidate']), (req, res) => {
-  const election = state.elections.find(e => e.id === Number(req.params.electionId));
-  if (!election) return res.status(404).json({ error: 'Election not found' });
-  if (election.status !== 'Open') return res.status(409).json({ error: 'Voting is not currently open' });
-  const member = state.members.find(m => m.id === req.user.memberId);
-  if (!member || member.status !== 'Approved') return res.status(403).json({ error: 'This member is not eligible to vote.' });
-  const positions = election.positions.map(id => state.positions.find(p => p.id === id)).filter(Boolean).sort((a, b) => a.order - b.order).map(position => ({ ...position, candidates: state.candidates.filter(c => c.positionId === position.id && c.status === 'Approved') }));
-  res.json({ election, positions });
-});
-
-app.post('/api/voting/submit', auth(['member', 'candidate']), (req, res) => {
-  const election = state.elections.find(e => e.id === Number(req.body.electionId));
-  if (!election || election.status !== 'Open') return res.status(409).json({ error: 'Voting is not open' });
-  if (election.endDate && Date.now() > new Date(election.endDate).getTime()) return res.status(409).json({ error: 'The voting period has closed.' });
-  if (election.startDate && Date.now() < new Date(election.startDate).getTime()) return res.status(409).json({ error: 'Voting has not opened yet.' });
-  const voterIdentity = req.user.memberId || req.user.id;
-  const member = state.members.find(m => m.id === voterIdentity);
-  if (!member || member.status !== 'Approved') return res.status(403).json({ error: 'This member is not eligible to vote.' });
-  if (state.authorizations.some(a => a.electionId === election.id && a.memberId === voterIdentity && a.consumed)) return res.status(409).json({ error: 'This member has already submitted a ballot' });
-  const selections = req.body.selections || {};
-  for (const positionId of election.positions) {
-    const position = state.positions.find(p => p.id === positionId);
-    if (!position) return res.status(400).json({ error: 'Election ballot contains an invalid position.' });
-    const candidateId = Number(selections[String(positionId)]);
-    if (candidateId) {
-      const valid = state.candidates.some(c => c.id === candidateId && c.positionId === positionId && c.status === 'Approved');
-      if (!valid) return res.status(400).json({ error: `Invalid candidate selection for ${position.name}.` });
-    }
-  }
-  const receipt = `LSA-${crypto.randomBytes(8).toString('hex').toUpperCase()}`;
-  const ballot = { id: state.ballots.length + 1, electionId: election.id, memberId: null, selections: selections, receipt, submittedAt: now() };
-  state.ballots.push(ballot);
-  state.authorizations.push({ electionId: election.id, memberId: voterIdentity, consumed: true, ballotId: ballot.id });
-  audit(`Anonymous ballot submitted for ${election.name}`, `Member ${req.user.name}`, 'security');
-  persistState();
-  io.emit('results-update', { electionId: election.id });
-  res.status(201).json({ receipt, message: 'Your ballot was submitted successfully' });
 });
 
 function resultData(election) {
