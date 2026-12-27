@@ -44,4 +44,4 @@ The React build settings are:
 - Output directory: `dist`
 - Install command: `npm install`
 
-Set `VITE_API_URL` to the Render backend URL. The backend WebSocket origin must allow the Vercel domain.
+The frontend uses same-origin `/api` requests, which `frontend/vercel.json` rewrites to the Render backend. Leave `VITE_API_URL` unset on Vercel. The backend WebSocket origin must allow the Vercel domain.

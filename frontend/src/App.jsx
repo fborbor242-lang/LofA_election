@@ -8,7 +8,8 @@ import {
 } from 'lucide-react';
 import './index.css';
 
-const API = import.meta.env.VITE_API_URL || (import.meta.env.PROD ? 'https://lofa-election.onrender.com' : '');
+const API = import.meta.env.PROD ? '' : (import.meta.env.VITE_API_URL || '');
+const SOCKET_API = import.meta.env.VITE_API_URL || (import.meta.env.PROD ? 'https://lofa-election.onrender.com' : '');
 const safeText = value => typeof value === 'string' || typeof value === 'number' ? String(value) : '';
 const statusClass = value => safeText(value).toLowerCase().replaceAll(' ', '-');
 const menu = [
@@ -336,7 +337,7 @@ function Results({ final=false }) {
     const e=es.find(x=>x?.status==='Open'||x?.status==='Closed')||es[0];
     if(e?.id) api(`${final?'/api/results/final':'/api/results/live'}/${e.id}`).then(value=>setData(value&&typeof value==='object'?value:null)).catch(()=>setData(null));
   }).catch(()=>setData(null))},[final,refresh]);
-  useEffect(()=>{if(final)return;const socket=io(API||window.location.origin);socket.on('results-update',()=>setRefresh(x=>x+1));return()=>socket.disconnect()},[final]);
+  useEffect(()=>{if(final)return;const socket=io(SOCKET_API||window.location.origin);socket.on('results-update',()=>setRefresh(x=>x+1));return()=>socket.disconnect()},[final]);
   if(!data) return <><PageHeader title={final?'Final Results':'Live Results'} subtitle={final?'Certified election results':'Current election tally'} /><section className="panel empty-state"><Trophy/><h3>{final?'Final results are awaiting publication':'Results unavailable'}</h3></section></>;
   const positions=Array.isArray(data.positions)?data.positions:[];
   return <><PageHeader title={final?'Final Results':'Live Results'} subtitle={safeText(data?.election?.name)} action={final&&<div className="report-actions"><button className="secondary" onClick={()=>window.print()}><Printer/> Print</button><button className="primary" onClick={()=>window.open(`${API}/api/reports/final-results/export?format=pdf`,`_blank`)}><Download/> Download Final Results PDF</button><button className="secondary" onClick={()=>window.open(`${API}/api/reports/final-results/export?format=csv`,`_blank`)}>Excel/CSV</button></div>}/><div className="summary-strip"><div><span>Total eligible voters</span><b>{safeText(data.eligibleVoters)}</b></div><div><span>Ballots submitted</span><b>{safeText(data.ballotsSubmitted)}</b></div><div><span>Voter turnout</span><b>{safeText(data.turnout)}%</b></div></div>
@@ -647,7 +648,7 @@ export default function App() {
     if(!user) return;
     const loadNotifications=()=>api('/api/notifications').then(data=>setNotifications(Array.isArray(data)?data:[])).catch(()=>setNotifications([]));
     loadNotifications();
-    const socket=io(API||window.location.origin);
+    const socket=io(SOCKET_API||window.location.origin);
     socket.on('notification', loadNotifications);
     const timer=setInterval(loadNotifications,30000);
     return()=>{socket.disconnect();clearInterval(timer)};
