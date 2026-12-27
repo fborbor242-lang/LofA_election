@@ -276,5 +276,41 @@ test('health and public candidates endpoints work', async t => {
     method: 'POST',
     body: { membershipId: 'LSA-2026-001', email: 'mary@example.com', dateOfBirth: '1998-02-14' },
   })).status, 409);
+
+  assert.equal((await request('/api/members/1', {
+    method: 'DELETE',
+    token: loginBody.token,
+  })).status, 409);
+  const deactivateMember = await request('/api/members/2', {
+    method: 'PUT',
+    token: loginBody.token,
+    body: { status: 'Deactivated' },
+  });
+  assert.equal(deactivateMember.status, 200);
+  assert.equal((await request('/api/members/2', { method: 'DELETE' })).status, 401);
+  assert.equal((await request('/api/members/2', {
+    method: 'DELETE',
+    token: loginBody.token,
+  })).status, 204);
+
+  await saveSchedule('registration', registrationSchedule);
+  const afterDeletionApplication = await request('/api/public/member-applications', {
+    method: 'POST',
+    body: {
+      name: 'Member After Deletion',
+      gender: 'Male',
+      dateOfBirth: '1996-08-20',
+      phone: '+231 770 999 111',
+      email: 'afterdelete@example.com',
+      county: 'Lofa',
+      district: 'Voinjama',
+      institution: 'University of Liberia',
+    },
+  });
+  assert.equal(afterDeletionApplication.status, 201);
+  const afterDeletionBody = await afterDeletionApplication.json();
+  assert.match(afterDeletionBody.reference, /00004$/);
+  const membersAfterDeletion = await request('/api/members', { token: loginBody.token }).then(r => r.json());
+  assert.ok(membersAfterDeletion.some(member => member.id === 4));
 });
 

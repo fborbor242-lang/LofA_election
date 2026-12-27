@@ -133,6 +133,8 @@ const state = {
   },
 };
 
+const nextMemberId = () => state.members.reduce((maxId, member) => Math.max(maxId, Number(member.id) || 0), 0) + 1;
+
 async function initPostgres() {
   if (!pool) return;
   await pool.query(`
@@ -375,7 +377,7 @@ app.post('/api/public/member-applications', (req, res, next) => {
   if (state.members.some(member => String(member.email || '').toLowerCase() === String(body.email).toLowerCase())) {
     return res.status(409).json({ error: 'An application or membership already exists for this email.' });
   }
-  const sequence = state.members.length + 1;
+  const sequence = nextMemberId();
   const reference = `LSA-M-${new Date().getFullYear()}-${String(sequence).padStart(5, '0')}`;
   const member = {
     id: sequence,
@@ -651,7 +653,7 @@ app.post('/api/members', auth(['admin', 'superadmin']), (req, res) => {
   const missing = required.filter(field => !String(req.body[field] || '').trim());
   if (missing.length) return res.status(400).json({ error: `Missing required fields: ${missing.join(', ')}` });
   if (!validDateOfBirth(req.body.dateOfBirth)) return res.status(400).json({ error: 'Please provide a valid date of birth in the past.' });
-  const seq = state.members.length + 1;
+  const seq = nextMemberId();
   const member = { id: seq, ...req.body, dateOfBirth: String(req.body.dateOfBirth).slice(0, 10), membershipId: req.body.membershipId || `LSA-${new Date().getFullYear()}-${String(seq).padStart(3, '0')}`, status: req.body.status || 'Approved', registrationDate: req.body.registrationDate || now().slice(0, 10) };
   if (state.members.some(m => String(m.membershipId).toLowerCase() === String(member.membershipId).toLowerCase()) || state.members.some(m => String(m.email || '').toLowerCase() === String(member.email || '').toLowerCase())) return res.status(409).json({ error: 'Duplicate member ID or email' });
   state.members.push(member);
@@ -678,6 +680,16 @@ app.put('/api/members/:id', auth(['admin', 'superadmin']), (req, res) => {
   audit(`Member updated: ${state.members[i].name}`, req.user.name);
   persistState();
   res.json(state.members[i]);
+});
+app.delete('/api/members/:id', auth(['admin', 'superadmin']), (req, res) => {
+  const index = state.members.findIndex(member => member.id === Number(req.params.id));
+  if (index < 0) return res.status(404).json({ error: 'Member not found' });
+  const member = state.members[index];
+  if (member.status !== 'Deactivated') return res.status(409).json({ error: 'Only deactivated members can be deleted.' });
+  state.members.splice(index, 1);
+  audit(`Deactivated member deleted: ${member.name} (${member.membershipId || member.id})`, req.user.name, 'security', { memberId: member.id });
+  persistState();
+  res.status(204).end();
 });
 
 app.get('/api/candidates', auth(['admin', 'superadmin', 'committee']), (_req, res) => res.json(state.candidates));

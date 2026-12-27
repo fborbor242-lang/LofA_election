@@ -170,6 +170,12 @@ function Members() {
     api(`/api/members/${row.id}`,{method:'PUT',body:JSON.stringify({status:'Correction Required',correction:correction.trim()})})
       .then(load).catch(err=>alert(err.message));
   };
+  const deleteMember=row=>{
+    const confirmed=window.confirm(`Permanently delete deactivated member ${safeText(row.name)}? Candidate and election records will be retained.`);
+    if(!confirmed)return;
+    api(`/api/members/${row.id}`,{method:'DELETE'})
+      .then(load).catch(err=>alert(err.message));
+  };
   return <>
     <PageHeader title="Member Registration" subtitle="Register and manage association members" action={<button className="primary" onClick={() => setOpen(true)}><Plus /> Register Member</button>} />
     <section className="panel"><div className="toolbar"><div className="search-box"><Search /><input value={q} onChange={e => setQ(e.target.value)} onKeyDown={e => e.key === 'Enter' && load()} placeholder="Search name, ID or county" /><button onClick={load}>Search</button></div><button className="secondary"><Download /> Export</button></div>
@@ -184,7 +190,7 @@ function Members() {
             <button className="reject-button" title="Reject member" onClick={()=>{if(window.confirm(`Reject ${safeText(r.name)}?`))updateStatus(r,'Rejected');}}>Reject</button>
           </>}
           {r.status==='Deactivated'
-            ? <button title="Reactivate member" onClick={()=>updateStatus(r,'Approved')}>Reactivate</button>
+            ? <><button title="Reactivate member" onClick={()=>updateStatus(r,'Approved')}>Reactivate</button><button className="reject-button" title="Delete deactivated member" onClick={()=>deleteMember(r)}>Delete</button></>
             : <button className="deactivate-button" title="Deactivate member" onClick={()=>{if(window.confirm(`Deactivate ${safeText(r.name)}?`))updateStatus(r,'Deactivated');}}>Deactivate</button>}
         </div>
       }))} />
