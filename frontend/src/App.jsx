@@ -3,7 +3,7 @@ import { io } from 'socket.io-client';
 import {
   LayoutDashboard, Users, UserPlus, BriefcaseBusiness, CalendarDays, Vote,
   Activity, Trophy, FileText, ShieldCheck, Settings, LogOut, Search,
-  Download, Plus, CheckCircle2, Menu, X, Bell, ChevronRight,
+  Download, Plus, CheckCircle2, Menu, X, Bell, ChevronRight, Mail,
   TrendingUp, UserCheck, Clock3, ReceiptText, Printer
 } from 'lucide-react';
 import './index.css';
@@ -15,7 +15,7 @@ const menu = [
   ['Dashboard', LayoutDashboard], ['Member Registration', Users], ['Candidate Registration', UserPlus],
   ['Position Management', BriefcaseBusiness], ['Election Management', CalendarDays],
   ['Election & Voting', Vote], ['Live Results', Activity], ['Final Results', Trophy],
-  ['Reports', FileText], ['Audit Logs', ShieldCheck], ['Settings', Settings],
+  ['Contact Messages', Mail], ['Reports', FileText], ['Audit Logs', ShieldCheck], ['Settings', Settings],
 ];
 
 function api(path, options = {}) {
@@ -458,7 +458,69 @@ function PublicAbout() {
 }
 
 function PublicContact() {
-  return <><PublicBrand/><main className="public-page"><PageHeader title="Contact Election Committee" subtitle="Official election support"/><section className="panel"><h2>Election Committee</h2><p><b>Email:</b> lofaelection@example.com</p><p>For membership, candidate or election support, contact the committee using the official association communication channel.</p></section></main><PublicFooter/></>;
+  const emptyForm = { name: '', email: '', subject: '', message: '' };
+  const [form,setForm]=useState(emptyForm);
+  const [result,setResult]=useState(null);
+  const [submitting,setSubmitting]=useState(false);
+  const submit=async e=>{
+    e.preventDefault();
+    setSubmitting(true);
+    setResult(null);
+    try {
+      const response=await api('/api/public/contact-messages',{method:'POST',body:JSON.stringify(form)});
+      setResult({message:response.message});
+      setForm(emptyForm);
+    } catch(error) {
+      setResult({error:error.message});
+    } finally {
+      setSubmitting(false);
+    }
+  };
+  return <><PublicBrand/><main className="public-page"><PageHeader title="Contact Election Committee" subtitle="Send a message to the election committee"/><section className="panel">
+    {result?.message
+      ? <div className="success-state"><CheckCircle2/><h2>Message sent</h2><p>{result.message}</p><button className="primary" onClick={()=>setResult(null)}>Send another message</button></div>
+      : <><p>Use this form for membership, candidate, or election support. The election committee will review your message.</p>
+        {result?.error&&<div className="alert error">{result.error}</div>}
+        <form className="form-grid" onSubmit={submit}>
+          <label>Your name<input required maxLength={120} value={form.name} onChange={e=>setForm({...form,name:e.target.value})}/></label>
+          <label>Email address<input required type="email" maxLength={254} value={form.email} onChange={e=>setForm({...form,email:e.target.value})}/></label>
+          <label className="span-2">Subject<input required maxLength={160} value={form.subject} onChange={e=>setForm({...form,subject:e.target.value})}/></label>
+          <label className="span-2">Message<textarea required maxLength={5000} value={form.message} onChange={e=>setForm({...form,message:e.target.value})}/></label>
+          <div className="form-actions"><button className="primary" type="submit" disabled={submitting}>{submitting?'Sending...':'Send Message'}</button></div>
+        </form>
+      </>}
+  </section></main><PublicFooter/></>;
+}
+
+function ContactMessages() {
+  const [messages,setMessages]=useState([]);
+  const [error,setError]=useState('');
+  const [loading,setLoading]=useState(true);
+  useEffect(()=>{
+    let active=true;
+    api('/api/contact-messages')
+      .then(data=>{if(active){setMessages(Array.isArray(data)?data:[]);setError('');}})
+      .catch(err=>{if(active)setError(err.message);})
+      .finally(()=>{if(active)setLoading(false);});
+    return()=>{active=false;};
+  },[]);
+  const markRead=id=>api(`/api/contact-messages/${id}/read`,{method:'PUT'})
+    .then(()=>{setMessages(items=>items.map(item=>item.id===id?{...item,readAt:new Date().toISOString()}:item));setError('');})
+    .catch(err=>setError(err.message));
+  return <>
+    <PageHeader title="Contact Messages" subtitle="Messages submitted through the public contact form"/>
+    {error&&<div className="alert error">{error}</div>}
+    {loading?<section className="panel"><p>Loading messages...</p></section>
+      : messages.length?messages.map(item=><article className={`panel contact-message ${item.readAt?'read':''}`} key={item.id}>
+        <div className="contact-message-head">
+          <div><h2>{safeText(item.subject)}</h2><p>{safeText(item.name)} · <a href={`mailto:${encodeURIComponent(safeText(item.email))}`}>{safeText(item.email)}</a></p></div>
+          <span className={`badge ${item.readAt?'approved':'pending'}`}>{item.readAt?'Read':'New'}</span>
+        </div>
+        <p className="contact-message-body">{safeText(item.message)}</p>
+        <div className="contact-message-foot"><small>{safeText(item.createdAt)}</small>{!item.readAt&&<button className="secondary" onClick={()=>markRead(item.id)}>Mark as read</button>}</div>
+      </article>)
+      :<section className="panel empty-state"><Mail/><h3>No contact messages yet</h3><p>Messages submitted by the public will appear here.</p></section>}
+  </>;
 }
 
 function PublicFinalResults() {
@@ -602,16 +664,22 @@ export default function App() {
     setUser(null);
   };
   if(!user) return <Login onLogin={setUser}/>;
-  const render=()=>{switch(page){case'Dashboard':return<Dashboard setPage={setPage}/>;case'Member Registration':return<Members/>;case'Candidate Registration':return<Candidates/>;case'Position Management':return<Positions/>;case'Election Management':return<Elections/>;case'Election & Voting':return<Ballot/>;case'Live Results':return<Results/>;case'Final Results':return<Results final/>;default:return<GenericPage name={page}/>}};
+  const render=()=>{switch(page){case'Dashboard':return<Dashboard setPage={setPage}/>;case'Member Registration':return<Members/>;case'Candidate Registration':return<Candidates/>;case'Position Management':return<Positions/>;case'Election Management':return<Elections/>;case'Election & Voting':return<Ballot/>;case'Live Results':return<Results/>;case'Final Results':return<Results final/>;case'Contact Messages':return<ContactMessages/>;default:return<GenericPage name={page}/>}};
   const initials=safeText(user?.name).split(' ').filter(Boolean).map(x=>x[0]).join('').slice(0,2).toUpperCase()||'EA';
   const unreadCount=notifications.filter(item=>!item?.read).length;
+  const unreadContactCount=notifications.filter(item=>item.type==='contact'&&!item.read).length;
   const markNotificationRead=(id)=>api(`/api/notifications/${id}/read`,{method:'PUT'}).then(()=>setNotifications(items=>items.map(item=>item.id===id?{...item,read:true}:item))).catch(()=>{});
+  const openNotification=item=>{
+    markNotificationRead(item.id);
+    if(item.type==='contact') setPage('Contact Messages');
+    setNotificationsOpen(false);
+  };
   return <div className="app-shell">
     {mobile&&<button className="mobile-overlay" onClick={()=>setMobile(false)} />}
     <aside className={mobile?'sidebar open':'sidebar'}><div className="sidebar-brand"><div className="crest">LSA</div><div><strong>LOFA STUDENTS</strong><span>ASSOCIATION</span></div><button className="mobile-close" onClick={()=>setMobile(false)}><X/></button></div>
-      <nav>{menu.map(([label,Icon])=>{const active=page===label;return <button key={label} className={active?'active':''} onClick={()=>{setPage(label);setMobile(false)}}><Icon/><span>{label}</span></button>})}</nav>
+      <nav>{menu.filter(([label])=>label!=='Contact Messages'||['admin','superadmin'].includes(user.role)).map(([label,Icon])=>{const active=page===label;return <button key={label} className={active?'active':''} onClick={()=>{setPage(label);setMobile(false)}}><Icon/><span>{label}</span>{label==='Contact Messages'&&unreadContactCount>0&&<b className="sidebar-count">{unreadContactCount}</b>}</button>})}</nav>
       <button className="logout" onClick={logout}><LogOut/><span>Logout</span></button>
     </aside>
-    <div className="workspace"><header className="topbar"><button className="menu-button" onClick={()=>setMobile(true)}><Menu/></button><Logo/><div className="top-actions"><div className="notification-wrap"><button className="notification-button" onClick={()=>setNotificationsOpen(open=>!open)} aria-label="Notifications"><Bell />{unreadCount>0&&<span className="notification-count">{unreadCount}</span>}</button>{notificationsOpen&&<div className="notification-panel"><div className="notification-head"><b>Notifications</b><button onClick={()=>setNotificationsOpen(false)}>Close</button></div>{notifications.length?notifications.map(item=><button className={`notification-item ${item.read?'read':''}`} key={item.id} onClick={()=>markNotificationRead(item.id)}><b>{safeText(item.title)}</b><span>{safeText(item.message)}</span><small>{safeText(item.time)}</small></button>):<div className="notification-empty">No notifications</div>}</div>}</div><div className="admin-avatar">{initials}</div></div></header><main className="content"><PageErrorBoundary key={page}>{render()}</PageErrorBoundary></main></div>
+    <div className="workspace"><header className="topbar"><button className="menu-button" onClick={()=>setMobile(true)}><Menu/></button><Logo/><div className="top-actions"><div className="notification-wrap"><button className="notification-button" onClick={()=>setNotificationsOpen(open=>!open)} aria-label="Notifications"><Bell />{unreadCount>0&&<span className="notification-count">{unreadCount}</span>}</button>{notificationsOpen&&<div className="notification-panel"><div className="notification-head"><b>Notifications</b><button onClick={()=>setNotificationsOpen(false)}>Close</button></div>{notifications.length?notifications.map(item=><button className={`notification-item ${item.read?'read':''}`} key={item.id} onClick={()=>openNotification(item)}><b>{safeText(item.title)}</b><span>{safeText(item.message)}</span><small>{safeText(item.time)}</small></button>):<div className="notification-empty">No notifications</div>}</div>}</div><div className="admin-avatar">{initials}</div></div></header><main className="content"><PageErrorBoundary key={page}>{render()}</PageErrorBoundary></main></div>
   </div>;
 }

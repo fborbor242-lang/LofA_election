@@ -46,5 +46,48 @@ test('health and public candidates endpoints work', async t => {
   const loginBody = await login.json();
   assert.equal(loginBody.user.role, 'superadmin');
   assert.ok(loginBody.token);
+
+  const invalidMessage = await fetch(`http://127.0.0.1:${port}/api/public/contact-messages`, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ name: 'Test Sender', email: 'not-an-email', subject: 'Help', message: 'Please help.' }),
+  });
+  assert.equal(invalidMessage.status, 400);
+
+  const submitted = await fetch(`http://127.0.0.1:${port}/api/public/contact-messages`, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ name: 'Test Sender', email: 'sender@example.com', subject: 'Election question', message: 'Please clarify the timetable.' }),
+  });
+  assert.equal(submitted.status, 201);
+
+  const unauthorizedInbox = await fetch(`http://127.0.0.1:${port}/api/contact-messages`);
+  assert.equal(unauthorizedInbox.status, 401);
+
+  const inbox = await fetch(`http://127.0.0.1:${port}/api/contact-messages`, {
+    headers: { Authorization: `Bearer ${loginBody.token}` },
+  });
+  assert.equal(inbox.status, 200);
+  const messages = await inbox.json();
+  assert.equal(messages.length, 1);
+  assert.equal(messages[0].subject, 'Election question');
+  assert.equal(messages[0].readAt, null);
+
+  const notifications = await fetch(`http://127.0.0.1:${port}/api/notifications`, {
+    headers: { Authorization: `Bearer ${loginBody.token}` },
+  }).then(r => r.json());
+  const contactNotification = notifications.find(item => item.type === 'contact');
+  assert.ok(contactNotification);
+  assert.equal(contactNotification.contactMessageId, messages[0].id);
+
+  const markedRead = await fetch(`http://127.0.0.1:${port}/api/contact-messages/${messages[0].id}/read`, {
+    method: 'PUT',
+    headers: { Authorization: `Bearer ${loginBody.token}` },
+  });
+  assert.equal(markedRead.status, 200);
+  const updatedMessages = await fetch(`http://127.0.0.1:${port}/api/contact-messages`, {
+    headers: { Authorization: `Bearer ${loginBody.token}` },
+  }).then(r => r.json());
+  assert.ok(updatedMessages[0].readAt);
 });
 

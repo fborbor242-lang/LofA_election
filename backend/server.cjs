@@ -80,6 +80,7 @@ const state = {
   ballots: [],
   authorizations: [],
   audit: [{ id: 1, time: now(), action: 'System initialized', actor: 'System', type: 'success' }],
+  contactMessages: [],
   notifications: [
     { id: 1, role: 'admin', title: 'Candidate application review', message: 'Review pending candidate nominations.', read: false, time: now() },
   ],
@@ -174,6 +175,7 @@ async function initPostgres() {
     if (snapshot.ballots) state.ballots = snapshot.ballots;
     if (snapshot.authorizations) state.authorizations = snapshot.authorizations;
     if (snapshot.audit) state.audit = snapshot.audit;
+    if (snapshot.contactMessages) state.contactMessages = snapshot.contactMessages;
     if (snapshot.notifications) state.notifications = snapshot.notifications;
     if (snapshot.schedules) state.schedules = snapshot.schedules;
   }
@@ -190,6 +192,7 @@ async function persistState() {
     ballots: state.ballots,
     authorizations: state.authorizations,
     audit: state.audit,
+    contactMessages: state.contactMessages,
     notifications: state.notifications,
     schedules: state.schedules,
   };
@@ -267,6 +270,43 @@ app.get('/api/public/final-results/:electionId', (req, res) => {
   const election = state.elections.find(e => e.id === Number(req.params.electionId));
   if (!election || !election.published) return res.status(404).json({ error: 'Final results are not published.' });
   res.json(resultData(election));
+});
+
+app.post('/api/public/contact-messages', (req, res) => {
+  const body = req.body || {};
+  const message = {
+    name: String(body.name || '').trim(),
+    email: String(body.email || '').trim(),
+    subject: String(body.subject || '').trim(),
+    message: String(body.message || '').trim(),
+  };
+  if (!message.name || !message.email || !message.subject || !message.message) {
+    return res.status(400).json({ error: 'Please complete all required fields.' });
+  }
+  if (message.name.length > 120 || message.email.length > 254 || message.subject.length > 160 || message.message.length > 5000) {
+    return res.status(400).json({ error: 'One or more fields exceed the allowed length.' });
+  }
+  if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(message.email)) {
+    return res.status(400).json({ error: 'Please provide a valid email address.' });
+  }
+
+  const id = state.contactMessages.length + 1;
+  const contactMessage = { id, ...message, createdAt: now(), readAt: null };
+  state.contactMessages.unshift(contactMessage);
+  const notification = {
+    id: state.notifications.length + 1,
+    role: 'admin',
+    type: 'contact',
+    contactMessageId: id,
+    title: 'New contact message',
+    message: `${contactMessage.name} sent a message: ${contactMessage.subject}`,
+    read: false,
+    time: now(),
+  };
+  state.notifications.unshift(notification);
+  persistState();
+  io.emit('notification', notification);
+  res.status(201).json({ message: 'Your message has been sent to the election committee.' });
 });
 
 app.post('/api/public/member-applications', passportUpload.single('passport'), (req, res) => {
@@ -416,7 +456,8 @@ app.get('/api/dashboard', auth(['admin', 'superadmin', 'committee']), (_req, res
 
 app.get('/api/notifications', auth(), (req, res) => {
   const role = req.user.role || 'member';
-  const items = state.notifications.filter(n => n.role === role || n.role === 'all')
+  const roles = role === 'superadmin' ? ['superadmin', 'admin', 'all'] : [role, 'all'];
+  const items = state.notifications.filter(n => roles.includes(n.role))
     .concat(state.notifications.filter(n => n.recipientId === req.user.id));
   res.json(items.filter((item, index, all) => all.findIndex(x => x.id === item.id) === index));
 });
@@ -425,6 +466,19 @@ app.put('/api/notifications/:id/read', auth(), (req, res) => {
   if (!notification) return res.status(404).json({ error: 'Notification not found' });
   notification.read = true;
   res.json(notification);
+});
+
+app.get('/api/contact-messages', auth(['admin', 'superadmin']), (_req, res) => {
+  res.json(state.contactMessages);
+});
+app.put('/api/contact-messages/:id/read', auth(['admin', 'superadmin']), (req, res) => {
+  const contactMessage = state.contactMessages.find(item => item.id === Number(req.params.id));
+  if (!contactMessage) return res.status(404).json({ error: 'Contact message not found' });
+  contactMessage.readAt = contactMessage.readAt || now();
+  const notification = state.notifications.find(item => item.type === 'contact' && item.contactMessageId === contactMessage.id);
+  if (notification) notification.read = true;
+  persistState();
+  res.json(contactMessage);
 });
 
 app.get('/api/members', auth(['admin', 'superadmin', 'committee']), (req, res) => {
