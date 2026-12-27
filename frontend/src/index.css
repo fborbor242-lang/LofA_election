@@ -86,3 +86,5 @@
 .login-password-toggle:hover{background:#f0f4fa}
 .login-password-toggle:focus-visible{outline:2px solid var(--blue);outline-offset:1px}
 .login-password-toggle svg{width:18px;height:18px}
+.schedule-timezone{margin:10px 0;color:#718096;font-size:11px}
+.schedule-card>.status-result,.schedule-card>.alert{margin:10px 0}

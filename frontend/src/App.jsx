@@ -276,18 +276,45 @@ function Elections() {
   const [rows,setRows]=useState([]),[open,setOpen]=useState(false),[form,setForm]=useState({name:'',startDate:'',endDate:''});
   const [schedules,setSchedules]=useState({registration:{},candidate:{},election:{}});
   const [scheduleForms,setScheduleForms]=useState({registration:{},candidate:{},election:{}});
+  const [scheduleFeedback,setScheduleFeedback]=useState({});
+  const [scheduleSaving,setScheduleSaving]=useState({});
+  const [scheduleLoadError,setScheduleLoadError]=useState('');
   const load=()=>api('/api/elections').then(data=>setRows(Array.isArray(data)?data:[])).catch(()=>setRows([]));useEffect(() => { load(); }, []);
-  useEffect(()=>{api('/api/election-schedules').then(data=>{if(data&&typeof data==='object'){setSchedules(data);setScheduleForms({registration:data.registration||{},candidate:data.candidate||{},election:data.election||{}})}}).catch(()=>{})},[]);
-  const saveSchedule=(stage)=>{
-    api(`/api/election-schedules/${stage}`,{method:'PUT',body:JSON.stringify(scheduleForms[stage]||{})}).then(data=>setSchedules(current=>({...current,[stage]:data}))).catch(error=>alert(error.message));
+  useEffect(()=>{api('/api/election-schedules').then(data=>{if(data&&typeof data==='object'){setSchedules(data);setScheduleForms({registration:data.registration||{},candidate:data.candidate||{},election:data.election||{}});setScheduleLoadError('');}}).catch(error=>setScheduleLoadError(error.message))},[]);
+  const changeSchedule=(stage,field,value)=>{
+    setScheduleForms(current=>({...current,[stage]:{...current[stage], [field]:value}}));
+    setScheduleFeedback(current=>({...current,[stage]:null}));
+  };
+  const saveSchedule=async stage=>{
+    setScheduleSaving(current=>({...current,[stage]:true}));
+    setScheduleFeedback(current=>({...current,[stage]:null}));
+    try {
+      const data=await api(`/api/election-schedules/${stage}`,{method:'PUT',body:JSON.stringify(scheduleForms[stage]||{})});
+      setSchedules(current=>({...current,[stage]:data}));
+      setScheduleForms(current=>({...current,[stage]:data}));
+      const label=stage==='registration'?'Member registration':stage==='candidate'?'Candidate registration':'Election preparation';
+      const message=data.status==='Scheduled'&&data.openDate
+        ? `${label} schedule saved. It will open ${data.openDate} at ${data.openTime||'00:00'} (${data.timezone||'Africa/Monrovia'}).`
+        : `${label} schedule saved. Status: ${data.status}.`;
+      setScheduleFeedback(current=>({...current,[stage]:{message}}));
+    } catch(error) {
+      setScheduleFeedback(current=>({...current,[stage]:{error:error.message}}));
+    } finally {
+      setScheduleSaving(current=>({...current,[stage]:false}));
+    }
   };
   const submit=e=>{e.preventDefault();api('/api/elections',{method:'POST',body:JSON.stringify(form)}).then(()=>{setOpen(false);load()})};
   const changeStatus=(e,status)=>api(`/api/elections/${e.id}`,{method:'PUT',body:JSON.stringify({status})}).then(load);
   const scheduleCard=(stage,title)=>{
     const current=scheduleForms[stage]||{};
-    return <section className="panel schedule-card" key={stage}><div className="panel-title"><h3>{title}</h3><span className={`badge ${statusClass(schedules?.[stage]?.status)}`}>{safeText(schedules?.[stage]?.status||'Draft')}</span></div><div className="form-grid schedule-grid">{stage!=='election'&&<><label>Opening date<input type="date" value={current.openDate||''} onChange={e=>setScheduleForms(v=>({...v,[stage]:{...v[stage],openDate:e.target.value}}))}/></label><label>Opening time<input type="time" value={current.openTime||''} onChange={e=>setScheduleForms(v=>({...v,[stage]:{...v[stage],openTime:e.target.value}}))}/></label><label>Closing date<input type="date" value={current.closeDate||''} onChange={e=>setScheduleForms(v=>({...v,[stage]:{...v[stage],closeDate:e.target.value}}))}/></label><label>Closing time<input type="time" value={current.closeTime||''} onChange={e=>setScheduleForms(v=>({...v,[stage]:{...v[stage],closeTime:e.target.value}}))}/></label></>}{stage==='election'&&<><label className="span-2">Election name<input value={current.name||''} onChange={e=>setScheduleForms(v=>({...v,[stage]:{...v[stage],name:e.target.value}}))}/></label><label>Opening date<input type="date" value={current.openDate||''} onChange={e=>setScheduleForms(v=>({...v,[stage]:{...v[stage],openDate:e.target.value}}))}/></label><label>Opening time<input type="time" value={current.openTime||''} onChange={e=>setScheduleForms(v=>({...v,[stage]:{...v[stage],openTime:e.target.value}}))}/></label><label>Closing date<input type="date" value={current.closeDate||''} onChange={e=>setScheduleForms(v=>({...v,[stage]:{...v[stage],closeDate:e.target.value}}))}/></label><label>Closing time<input type="time" value={current.closeTime||''} onChange={e=>setScheduleForms(v=>({...v,[stage]:{...v[stage],closeTime:e.target.value}}))}/></label></>}<div className="form-actions"><button type="button" className="primary" onClick={()=>saveSchedule(stage)}>Save Schedule</button></div></div></section>;
+    const feedback=scheduleFeedback[stage];
+    return <section className="panel schedule-card" key={stage}><div className="panel-title"><h3>{title}</h3><span className={`badge ${statusClass(schedules?.[stage]?.status)}`}>{safeText(schedules?.[stage]?.status||'Draft')}</span></div>
+      <p className="schedule-timezone">Schedule times use {safeText(current.timezone||'Africa/Monrovia')} time.</p>
+      {feedback&&<div className={feedback.error?'alert error':'status-result'} role={feedback.error?'alert':'status'}>{feedback.error||feedback.message}</div>}
+      <div className="form-grid schedule-grid">{stage!=='election'&&<><label>Opening date<input type="date" value={current.openDate||''} onChange={e=>changeSchedule(stage,'openDate',e.target.value)}/></label><label>Opening time<input type="time" value={current.openTime||''} onChange={e=>changeSchedule(stage,'openTime',e.target.value)}/></label><label>Closing date<input type="date" value={current.closeDate||''} onChange={e=>changeSchedule(stage,'closeDate',e.target.value)}/></label><label>Closing time<input type="time" value={current.closeTime||''} onChange={e=>changeSchedule(stage,'closeTime',e.target.value)}/></label></>}{stage==='election'&&<><label className="span-2">Election name<input value={current.name||''} onChange={e=>changeSchedule(stage,'name',e.target.value)}/></label><label>Opening date<input type="date" value={current.openDate||''} onChange={e=>changeSchedule(stage,'openDate',e.target.value)}/></label><label>Opening time<input type="time" value={current.openTime||''} onChange={e=>changeSchedule(stage,'openTime',e.target.value)}/></label><label>Closing date<input type="date" value={current.closeDate||''} onChange={e=>changeSchedule(stage,'closeDate',e.target.value)}/></label><label>Closing time<input type="time" value={current.closeTime||''} onChange={e=>changeSchedule(stage,'closeTime',e.target.value)}/></label></>}<div className="form-actions"><button type="button" className="primary" onClick={()=>saveSchedule(stage)} disabled={scheduleSaving[stage]}>{scheduleSaving[stage]?'Saving...':'Save Schedule'}</button></div></div></section>;
   };
   return <><PageHeader title="Election Management" subtitle="Sequential election schedules and election records" action={<button className="primary" onClick={()=>setOpen(true)}><Plus/> Create Election</button>}/>
+    {scheduleLoadError&&<div className="alert error">{scheduleLoadError}</div>}
     {scheduleCard('registration','MEMBER REGISTRATION SCHEDULE')}
     {scheduleCard('candidate','CANDIDATE REGISTRATION SCHEDULE')}
     {scheduleCard('election','ELECTION PREPARATION AND SCHEDULE')}
