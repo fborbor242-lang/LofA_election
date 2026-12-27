@@ -25,7 +25,7 @@ test('health and public candidates endpoints work', async t => {
   const port = 5067;
   const child = spawn(process.execPath, ['server.cjs'], {
     cwd: __dirname,
-    env: { ...process.env, PORT: String(port), JWT_SECRET: 'test-secret' },
+    env: { ...process.env, PORT: String(port), JWT_SECRET: 'test-secret', TZ: 'UTC' },
     stdio: 'inherit',
   });
   t.after(() => child.kill());
@@ -129,6 +129,38 @@ test('health and public candidates endpoints work', async t => {
     token: loginBody.token,
     body: values,
   });
+  const rwandaWallTime = timestamp => {
+    const parts = Object.fromEntries(new Intl.DateTimeFormat('en-GB', {
+      timeZone: 'Africa/Kigali',
+      year: 'numeric',
+      month: '2-digit',
+      day: '2-digit',
+      hour: '2-digit',
+      minute: '2-digit',
+      hourCycle: 'h23',
+    }).formatToParts(new Date(timestamp))
+      .filter(part => part.type !== 'literal')
+      .map(part => [part.type, part.value]));
+    return {
+      date: `${parts.year}-${parts.month}-${parts.day}`,
+      time: `${parts.hour}:${parts.minute}`,
+    };
+  };
+  const rwandaOpening = rwandaWallTime(Date.now() - 2 * 60 * 1000);
+  const rwandaClosing = rwandaWallTime(Date.now() + 60 * 60 * 1000);
+  const rwandaSchedule = await saveSchedule('registration', {
+    openDate: rwandaOpening.date,
+    openTime: rwandaOpening.time,
+    closeDate: rwandaClosing.date,
+    closeTime: rwandaClosing.time,
+    timezone: 'Africa/Kigali',
+  });
+  assert.equal(rwandaSchedule.status, 200);
+  assert.equal((await rwandaSchedule.json()).status, 'Open');
+  const publicRwandaSchedule = await request('/api/public/timetable').then(response => response.json());
+  assert.equal(publicRwandaSchedule.registrationOpen, true);
+  assert.equal(publicRwandaSchedule.schedules.registration.status, 'Open');
+
   const registrationSchedule = {
     openDate: offsetDate(-1),
     openTime: '00:00',

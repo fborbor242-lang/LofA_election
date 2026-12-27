@@ -58,12 +58,63 @@ app.get('/api/uploads/:filename', auth(), (req, res) => {
 });
 
 const now = () => new Date().toISOString();
+const DEFAULT_SCHEDULE_TIMEZONE = 'Africa/Kigali';
+const zonedDateTime = (date, time, timezone) => {
+  if (!/^\d{4}-\d{2}-\d{2}$/.test(String(date)) || !/^\d{2}:\d{2}$/.test(String(time))) return null;
+  const [year, month, day] = date.split('-').map(Number);
+  const [hour, minute] = time.split(':').map(Number);
+  const target = Date.UTC(year, month - 1, day, hour, minute);
+  const validDate = new Date(target);
+  if (
+    validDate.getUTCFullYear() !== year ||
+    validDate.getUTCMonth() !== month - 1 ||
+    validDate.getUTCDate() !== day ||
+    hour > 23 ||
+    minute > 59
+  ) return null;
+
+  try {
+    const formatter = new Intl.DateTimeFormat('en-US', {
+      timeZone: timezone || DEFAULT_SCHEDULE_TIMEZONE,
+      year: 'numeric',
+      month: '2-digit',
+      day: '2-digit',
+      hour: '2-digit',
+      minute: '2-digit',
+      second: '2-digit',
+      hourCycle: 'h23',
+    });
+    let timestamp = target;
+    for (let attempt = 0; attempt < 3; attempt += 1) {
+      const parts = Object.fromEntries(formatter.formatToParts(new Date(timestamp))
+        .filter(part => part.type !== 'literal')
+        .map(part => [part.type, Number(part.value)]));
+      const representedAsUtc = Date.UTC(parts.year, parts.month - 1, parts.day, parts.hour, parts.minute, parts.second);
+      const adjusted = target - (representedAsUtc - timestamp);
+      if (adjusted === timestamp) break;
+      timestamp = adjusted;
+    }
+    const result = Object.fromEntries(formatter.formatToParts(new Date(timestamp))
+      .filter(part => part.type !== 'literal')
+      .map(part => [part.type, Number(part.value)]));
+    if (
+      result.year !== year ||
+      result.month !== month ||
+      result.day !== day ||
+      result.hour !== hour ||
+      result.minute !== minute
+    ) return null;
+    return timestamp;
+  } catch {
+    return null;
+  }
+};
 const scheduleBounds = schedule => {
   if (!schedule?.openDate || !schedule?.closeDate) return null;
-  const start = new Date(`${schedule.openDate}T${schedule.openTime || '00:00'}:00`);
-  const end = new Date(`${schedule.closeDate}T${schedule.closeTime || '23:59'}:00`);
-  if (!Number.isFinite(start.getTime()) || !Number.isFinite(end.getTime()) || start > end) return null;
-  return { start: start.getTime(), end: end.getTime() };
+  const start = zonedDateTime(schedule.openDate, schedule.openTime || '00:00', schedule.timezone);
+  const end = zonedDateTime(schedule.closeDate, schedule.closeTime || '23:59', schedule.timezone);
+  if (start === null || end === null || start > end) return null;
+  return { start, end };
 };
 const scheduleIsOpen = schedule => {
   const bounds = scheduleBounds(schedule);
@@ -75,6 +126,17 @@ const scheduleStatus = schedule => {
   if (Date.now() < bounds.start) return 'Scheduled';
   if (Date.now() > bounds.end) return 'Closed';
   return 'Open';
+};
+const schedulesWithCurrentStatus = () => Object.fromEntries(Object.entries(state.schedules).map(([stage, schedule]) => [
+  stage,
+  { ...schedule, status: scheduleBounds(schedule) ? scheduleStatus(schedule) : schedule.status },
+]));
+const electionTimestamp = value => {
+  if (!value) return null;
+  const localDateTime = /^(\d{4}-\d{2}-\d{2})T(\d{2}:\d{2})(?::\d{2})?$/.exec(String(value || ''));
+  if (localDateTime) return zonedDateTime(localDateTime[1], localDateTime[2], DEFAULT_SCHEDULE_TIMEZONE);
+  const timestamp = new Date(value).getTime();
+  return Number.isFinite(timestamp) ? timestamp : null;
 };
 const validDateOfBirth = value => {
   const date = String(value || '').slice(0, 10);
@@ -92,11 +154,11 @@ const identityMatchesMember = (body, member) =>
   String(member.dateOfBirth || '').slice(0, 10) === String(body.dateOfBirth || '').slice(0, 10);
 const identityVerifyLimiter = rateLimit({ windowMs: 15 * 60 * 1000, limit: 10, standardHeaders: true, legacyHeaders: false });
 const openElection = () => state.elections.find(election => {
-  const start = election.startDate ? new Date(election.startDate).getTime() : NaN;
-  const end = election.endDate ? new Date(election.endDate).getTime() : NaN;
+  const start = electionTimestamp(election.startDate);
+  const end = electionTimestamp(election.endDate);
   return election.status === 'Open' &&
-    Number.isFinite(start) &&
-    Number.isFinite(end) &&
+    start !== null &&
+    end !== null &&
     Date.now() >= start &&
     Date.now() <= end;
 });
@@ -127,9 +189,9 @@ const state = {
     { id: 1, role: 'admin', title: 'Candidate application review', message: 'Review pending candidate nominations.', read: false, time: now() },
   ],
   schedules: {
-    registration: { openDate: '', openTime: '', closeDate: '', closeTime: '', timezone: 'Africa/Monrovia', status: 'Draft' },
-    candidate: { openDate: '', openTime: '', closeDate: '', closeTime: '', timezone: 'Africa/Monrovia', status: 'Locked' },
-    election: { name: '2026 Lofa Students Association Election', description: '', openDate: '2026-12-20', openTime: '08:00', closeDate: '2026-12-30', closeTime: '18:00', timezone: 'Africa/Monrovia', positionIds: [1,2,3], candidateIds: [1,2], eligibleMemberIds: [1,2], status: 'Draft', finalized: false },
+    registration: { openDate: '', openTime: '', closeDate: '', closeTime: '', timezone: DEFAULT_SCHEDULE_TIMEZONE, status: 'Draft' },
+    candidate: { openDate: '', openTime: '', closeDate: '', closeTime: '', timezone: DEFAULT_SCHEDULE_TIMEZONE, status: 'Locked' },
+    election: { name: '2026 Lofa Students Association Election', description: '', openDate: '2026-12-20', openTime: '08:00', closeDate: '2026-12-30', closeTime: '18:00', timezone: DEFAULT_SCHEDULE_TIMEZONE, positionIds: [1,2,3], candidateIds: [1,2], eligibleMemberIds: [1,2], status: 'Draft', finalized: false },
   },
 };
 
@@ -180,7 +242,7 @@ async function initPostgres() {
     CREATE TABLE IF NOT EXISTS election_schedules (
       id SERIAL PRIMARY KEY, stage TEXT UNIQUE NOT NULL,
       open_date DATE, open_time TIME, close_date DATE, close_time TIME,
-      timezone TEXT DEFAULT 'Africa/Monrovia', status TEXT DEFAULT 'Draft',
+      timezone TEXT DEFAULT 'Africa/Kigali', status TEXT DEFAULT 'Draft',
       details JSONB DEFAULT '{}'::jsonb
     );
     CREATE TABLE IF NOT EXISTS member_applications (
@@ -196,6 +258,7 @@ async function initPostgres() {
     );
   `);
   const saved = await pool.query("SELECT value FROM app_state WHERE key = 'runtime-state'");
+  let scheduleTimezoneUpdated = false;
   if (saved.rows.length) {
     const snapshot = saved.rows[0].value;
     if (snapshot.users) state.users = snapshot.users;
@@ -208,14 +271,22 @@ async function initPostgres() {
     if (snapshot.audit) state.audit = snapshot.audit;
     if (snapshot.contactMessages) state.contactMessages = snapshot.contactMessages;
     if (snapshot.notifications) state.notifications = snapshot.notifications;
-    if (snapshot.schedules) state.schedules = snapshot.schedules;
+    if (snapshot.schedules) {
+      state.schedules = snapshot.schedules;
+      for (const schedule of Object.values(state.schedules)) {
+        if (!schedule.timezone || schedule.timezone === 'Africa/Monrovia') {
+          schedule.timezone = DEFAULT_SCHEDULE_TIMEZONE;
+          scheduleTimezoneUpdated = true;
+        }
+      }
+    }
   }
   const userCount = state.users.length;
   state.users = state.users.filter(user => ['admin', 'superadmin'].includes(user.role));
   state.members.forEach(member => {
     if (member.dateOfBirth) member.dateOfBirth = String(member.dateOfBirth).slice(0, 10);
   });
-  if (state.users.length !== userCount) await persistState();
+  if (state.users.length !== userCount || scheduleTimezoneUpdated) await persistState();
 }
 
 async function persistState() {
@@ -309,7 +380,8 @@ app.get('/api/public/elections', (_req, res) => {
 });
 
 app.get('/api/public/timetable', (_req, res) => {
-  res.json({ schedules: state.schedules, registrationOpen: scheduleIsOpen(state.schedules.registration), candidateRegistrationOpen: scheduleIsOpen(state.schedules.candidate), elections: state.elections.map(e => ({
+  const schedules = schedulesWithCurrentStatus();
+  res.json({ schedules, registrationOpen: scheduleIsOpen(state.schedules.registration), candidateRegistrationOpen: scheduleIsOpen(state.schedules.candidate), elections: state.elections.map(e => ({
     id: e.id,
     name: e.name,
     status: e.status,
@@ -790,15 +862,15 @@ app.put('/api/elections/:id', auth(['admin', 'superadmin']), (req, res) => {
   res.json(state.elections[i]);
 });
 
-app.get('/api/election-schedules', auth(['admin', 'superadmin', 'committee']), (_req, res) => res.json(state.schedules));
+app.get('/api/election-schedules', auth(['admin', 'superadmin', 'committee']), (_req, res) => res.json(schedulesWithCurrentStatus()));
 app.put('/api/election-schedules/:stage', auth(['admin', 'superadmin']), (req, res) => {
   const stage = req.params.stage;
   if (!['registration', 'candidate', 'election'].includes(stage)) return res.status(404).json({ error: 'Unknown election stage' });
   if (['registration', 'candidate'].includes(stage) && !scheduleBounds(req.body)) {
-    return res.status(400).json({ error: 'Set valid opening and closing dates before scheduling this stage.' });
+    return res.status(400).json({ error: 'Set valid opening and closing dates, times, and timezone before scheduling this stage.' });
   }
   if (stage === 'candidate') {
-    if (state.schedules.registration.status !== 'Closed') return res.status(409).json({ error: 'Complete and close member registration before candidate registration.' });
+    if (scheduleStatus(state.schedules.registration) !== 'Closed') return res.status(409).json({ error: 'Complete and close member registration before candidate registration.' });
     if (state.members.some(m => m.status === 'Pending')) return res.status(409).json({ error: 'All membership applications must be verified before candidate registration.' });
   }
   if (stage === 'election') {
@@ -933,42 +1005,27 @@ app.use((req, res, next) => {
 
 function updateElectionSchedules() {
   const nowMs = Date.now();
-  const registration = state.schedules.registration;
-  if (registration.openDate && registration.closeDate) {
-    const open = new Date(`${registration.openDate}T${registration.openTime || '00:00'}:00`);
-    const close = new Date(`${registration.closeDate}T${registration.closeTime || '23:59'}:00`);
-    if (nowMs >= close.getTime() && registration.status !== 'Closed') {
-      registration.status = 'Closed';
-      audit('Member registration schedule closed automatically');
-      persistState();
-    } else if (nowMs >= open.getTime() && nowMs < close.getTime() && registration.status !== 'Open') {
-      registration.status = 'Open';
-      audit('Member registration schedule opened automatically');
-    }
-  }
-  const candidate = state.schedules.candidate;
-  if (candidate.openDate && candidate.closeDate) {
-    const open = new Date(`${candidate.openDate}T${candidate.openTime || '00:00'}:00`);
-    const close = new Date(`${candidate.closeDate}T${candidate.closeTime || '23:59'}:00`);
-    if (nowMs >= close.getTime() && candidate.status !== 'Closed') {
-      candidate.status = 'Closed';
-      audit('Candidate registration schedule closed automatically');
-      persistState();
-    } else if (nowMs >= open.getTime() && nowMs < close.getTime() && candidate.status !== 'Open') {
-      candidate.status = 'Open';
-      audit('Candidate registration schedule opened automatically');
+  for (const [stage, schedule] of [['registration', state.schedules.registration], ['candidate', state.schedules.candidate]]) {
+    if (!scheduleBounds(schedule)) continue;
+    const nextStatus = scheduleStatus(schedule);
+    if (nextStatus === schedule.status) continue;
+    schedule.status = nextStatus;
+    if (nextStatus === 'Open') {
+      audit(`${stage === 'registration' ? 'Member' : 'Candidate'} registration schedule opened automatically`);
+    } else if (nextStatus === 'Closed') {
+      audit(`${stage === 'registration' ? 'Member' : 'Candidate'} registration schedule closed automatically`);
     }
   }
   for (const election of state.elections) {
-    const open = election.startDate ? new Date(election.startDate) : null;
-    const close = election.endDate ? new Date(election.endDate) : null;
-    if (open && nowMs >= open.getTime() && election.status === 'Upcoming') {
+    const open = electionTimestamp(election.startDate);
+    const close = electionTimestamp(election.endDate);
+    if (open !== null && nowMs >= open && election.status === 'Upcoming') {
       election.status = 'Open';
       audit(`Election opened automatically: ${election.name}`);
       io.emit('election-update', election);
       persistState();
     }
-    if (close && nowMs >= close.getTime() && ['Open', 'Upcoming'].includes(election.status)) {
+    if (close !== null && nowMs >= close && ['Open', 'Upcoming'].includes(election.status)) {
       election.status = 'Under Verification';
       audit(`Election closed automatically: ${election.name}`);
       io.emit('election-update', election);

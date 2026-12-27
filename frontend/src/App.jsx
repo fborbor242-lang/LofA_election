@@ -294,7 +294,7 @@ function Elections() {
       setScheduleForms(current=>({...current,[stage]:data}));
       const label=stage==='registration'?'Member registration':stage==='candidate'?'Candidate registration':'Election preparation';
       const message=data.status==='Scheduled'&&data.openDate
-        ? `${label} schedule saved. It will open ${data.openDate} at ${data.openTime||'00:00'} (${data.timezone||'Africa/Monrovia'}).`
+        ? `${label} schedule saved. It will open ${data.openDate} at ${data.openTime||'00:00'} (${data.timezone==='Africa/Kigali'?'Rwanda time (Africa/Kigali)':data.timezone||'Rwanda time (Africa/Kigali)'}).`
         : `${label} schedule saved. Status: ${data.status}.`;
       setScheduleFeedback(current=>({...current,[stage]:{message}}));
     } catch(error) {
@@ -309,7 +309,7 @@ function Elections() {
     const current=scheduleForms[stage]||{};
     const feedback=scheduleFeedback[stage];
     return <section className="panel schedule-card" key={stage}><div className="panel-title"><h3>{title}</h3><span className={`badge ${statusClass(schedules?.[stage]?.status)}`}>{safeText(schedules?.[stage]?.status||'Draft')}</span></div>
-      <p className="schedule-timezone">Schedule times use {safeText(current.timezone||'Africa/Monrovia')} time.</p>
+      <p className="schedule-timezone">Schedule times use {safeText(current.timezone==='Africa/Kigali'?'Rwanda time (Africa/Kigali)':current.timezone||'Rwanda time (Africa/Kigali)')}.</p>
       {feedback&&<div className={feedback.error?'alert error':'status-result'} role={feedback.error?'alert':'status'}>{feedback.error||feedback.message}</div>}
       <div className="form-grid schedule-grid">{stage!=='election'&&<><label>Opening date<input type="date" value={current.openDate||''} onChange={e=>changeSchedule(stage,'openDate',e.target.value)}/></label><label>Opening time<input type="time" value={current.openTime||''} onChange={e=>changeSchedule(stage,'openTime',e.target.value)}/></label><label>Closing date<input type="date" value={current.closeDate||''} onChange={e=>changeSchedule(stage,'closeDate',e.target.value)}/></label><label>Closing time<input type="time" value={current.closeTime||''} onChange={e=>changeSchedule(stage,'closeTime',e.target.value)}/></label></>}{stage==='election'&&<><label className="span-2">Election name<input value={current.name||''} onChange={e=>changeSchedule(stage,'name',e.target.value)}/></label><label>Opening date<input type="date" value={current.openDate||''} onChange={e=>changeSchedule(stage,'openDate',e.target.value)}/></label><label>Opening time<input type="time" value={current.openTime||''} onChange={e=>changeSchedule(stage,'openTime',e.target.value)}/></label><label>Closing date<input type="date" value={current.closeDate||''} onChange={e=>changeSchedule(stage,'closeDate',e.target.value)}/></label><label>Closing time<input type="time" value={current.closeTime||''} onChange={e=>changeSchedule(stage,'closeTime',e.target.value)}/></label></>}<div className="form-actions"><button type="button" className="primary" onClick={()=>saveSchedule(stage)} disabled={scheduleSaving[stage]}>{scheduleSaving[stage]?'Saving...':'Save Schedule'}</button></div></div></section>;
   };
@@ -414,11 +414,17 @@ function PublicCandidates() {
 
 function PublicTimetable() {
   const [data,setData]=useState(null);
-  useEffect(()=>{api('/api/public/timetable').then(setData).catch(()=>setData(null));},[]);
-  return <><PublicBrand/><main className="public-page"><PageHeader title="Election Timetable" subtitle="Official election dates and stages"/><section className="panel"><DataTable columns={['stage','status','opening','closing']} rows={[
-    {stage:'Member Registration',status:safeText(data?.schedules?.registration?.status),opening:`${safeText(data?.schedules?.registration?.openDate)} ${safeText(data?.schedules?.registration?.openTime)}`,closing:`${safeText(data?.schedules?.registration?.closeDate)} ${safeText(data?.schedules?.registration?.closeTime)}`},
-    {stage:'Candidate Registration',status:safeText(data?.schedules?.candidate?.status),opening:`${safeText(data?.schedules?.candidate?.openDate)} ${safeText(data?.schedules?.candidate?.openTime)}`,closing:`${safeText(data?.schedules?.candidate?.closeDate)} ${safeText(data?.schedules?.candidate?.closeTime)}`},
-    ...(Array.isArray(data?.elections)?data.elections.map(e=>({stage:'Voting',status:safeText(e.status),opening:safeText(e.startDate),closing:safeText(e.endDate)})):[]),
+  useEffect(()=>{
+    let active=true;
+    const refresh=()=>api('/api/public/timetable').then(result=>{if(active)setData(result)}).catch(()=>{if(active)setData(null)});
+    refresh();
+    const timer=setInterval(refresh,30000);
+    return ()=>{active=false;clearInterval(timer)};
+  },[]);
+  return <><PublicBrand/><main className="public-page"><PageHeader title="Election Timetable" subtitle="Official election dates and stages"/><section className="panel"><DataTable columns={['stage','status','opening','closing','timezone']} rows={[
+    {stage:'Member Registration',status:safeText(data?.schedules?.registration?.status),opening:`${safeText(data?.schedules?.registration?.openDate)} ${safeText(data?.schedules?.registration?.openTime)}`,closing:`${safeText(data?.schedules?.registration?.closeDate)} ${safeText(data?.schedules?.registration?.closeTime)}`,timezone:safeText(data?.schedules?.registration?.timezone==='Africa/Kigali'?'Rwanda time (Africa/Kigali)':data?.schedules?.registration?.timezone)},
+    {stage:'Candidate Registration',status:safeText(data?.schedules?.candidate?.status),opening:`${safeText(data?.schedules?.candidate?.openDate)} ${safeText(data?.schedules?.candidate?.openTime)}`,closing:`${safeText(data?.schedules?.candidate?.closeDate)} ${safeText(data?.schedules?.candidate?.closeTime)}`,timezone:safeText(data?.schedules?.candidate?.timezone==='Africa/Kigali'?'Rwanda time (Africa/Kigali)':data?.schedules?.candidate?.timezone)},
+    ...(Array.isArray(data?.elections)?data.elections.map(e=>({stage:'Voting',status:safeText(e.status),opening:safeText(e.startDate),closing:safeText(e.endDate),timezone:'Rwanda time (Africa/Kigali)'})):[]),
   ]}/></section></main><PublicFooter/></>;
 }
 
@@ -427,7 +433,13 @@ function PublicRegistration() {
   const [passport,setPassport]=useState(null);
   const [result,setResult]=useState(null);
   const [registrationOpen,setRegistrationOpen]=useState(null);
-  useEffect(()=>{api('/api/public/timetable').then(data=>setRegistrationOpen(Boolean(data.registrationOpen))).catch(()=>setRegistrationOpen(false));},[]);
+  useEffect(()=>{
+    let active=true;
+    const refresh=()=>api('/api/public/timetable').then(data=>{if(active)setRegistrationOpen(Boolean(data.registrationOpen))}).catch(()=>{if(active)setRegistrationOpen(false)});
+    refresh();
+    const timer=setInterval(refresh,30000);
+    return ()=>{active=false;clearInterval(timer)};
+  },[]);
   const submit=async e=>{
     e.preventDefault();
     const body=new FormData();
