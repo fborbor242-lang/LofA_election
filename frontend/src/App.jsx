@@ -4,7 +4,7 @@ import {
   LayoutDashboard, Users, UserPlus, BriefcaseBusiness, CalendarDays, Vote,
   Activity, Trophy, FileText, ShieldCheck, Settings, LogOut, Search,
   Download, Plus, CheckCircle2, Menu, X, Bell, ChevronRight, Mail,
-  TrendingUp, UserCheck, Clock3, ReceiptText, Printer
+  TrendingUp, UserCheck, Clock3, ReceiptText, Printer, Eye, EyeOff
 } from 'lucide-react';
 import './index.css';
 
@@ -61,6 +61,7 @@ function Logo() {
 function Login() {
   const [email, setEmail] = useState('');
   const [password, setPassword] = useState('');
+  const [showPassword, setShowPassword] = useState(false);
   const [error, setError] = useState('');
   const submit = async e => {
     e.preventDefault();
@@ -79,7 +80,7 @@ function Login() {
     <h2>Administrator Login</h2>
     {error && <div className="alert error">{error}</div>}
     <label>Administrator email<input type="email" value={email} onChange={e=>setEmail(e.target.value)} required /></label>
-    <label>Password<input type="password" value={password} onChange={e=>setPassword(e.target.value)} required /></label>
+    <label>Password<div className="login-password-field"><input type={showPassword?'text':'password'} autoComplete="current-password" value={password} onChange={e=>setPassword(e.target.value)} required /><button type="button" className="login-password-toggle" aria-label={showPassword?'Hide password':'Show password'} aria-pressed={showPassword} onClick={()=>setShowPassword(visible=>!visible)}>{showPassword?<EyeOff/>:<Eye/>}</button></div></label>
     <button className="primary full" type="submit">Sign In</button>
   </form></main><PublicFooter/></>;
 }

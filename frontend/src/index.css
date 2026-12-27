@@ -80,3 +80,9 @@
 .contact-message-head a{color:var(--blue)}
 .contact-message-body{white-space:pre-wrap;overflow-wrap:anywhere;font-size:13px;line-height:1.6}
 .contact-message-foot .secondary{height:32px}
+.login-password-field{position:relative;display:flex;align-items:center}
+.login-password-field input{width:100%;padding-right:46px}
+.login-password-toggle{position:absolute;right:4px;width:34px;height:34px;display:grid;place-items:center;border:0;border-radius:5px;background:transparent;color:#607394}
+.login-password-toggle:hover{background:#f0f4fa}
+.login-password-toggle:focus-visible{outline:2px solid var(--blue);outline-offset:1px}
+.login-password-toggle svg{width:18px;height:18px}
