@@ -35,6 +35,15 @@
 .report-card-actions button:hover:not(:disabled){background:#eaf2ff}
 .report-card-actions button:disabled{opacity:.55;cursor:wait}
 .public-candidate-photo{width:112px;height:112px;border-radius:50%;object-fit:cover;margin:0 auto 8px;display:block}
+.candidate-media-preview{display:inline-flex;align-items:center;justify-content:center;width:64px;height:64px;padding:3px;border:1px solid #dce5f1;background:white;cursor:zoom-in}
+.candidate-media-preview:hover,.candidate-media-preview:focus-visible{border-color:var(--blue);box-shadow:0 0 0 2px rgba(13,91,224,.15)}
+.candidate-media-preview img{display:block;width:100%;height:100%}
+.candidate-media-preview.party-logo{border-radius:8px}
+.candidate-media-preview.party-logo img{object-fit:contain}
+.candidate-media-preview.candidate-photo{border-radius:50%;overflow:hidden}
+.candidate-media-preview.candidate-photo img{border-radius:50%;object-fit:cover}
+.candidate-media-loading{display:inline-flex;align-items:center;justify-content:center;width:64px;height:64px;color:#718096;font-size:10px}
+.candidate-media-fallback{display:flex;flex-direction:column;align-items:flex-start;gap:5px;color:#b91c1c;font-size:10px}
 .candidate-party{display:flex;align-items:center;justify-content:center;gap:7px;margin:8px 0;color:var(--header);font-size:11px;font-weight:700}
 .candidate-party img{width:30px;height:30px;object-fit:contain}
 .row-actions button.deactivate-button{background:#dc2626;border-color:#dc2626;color:white}.row-actions button.deactivate-button:hover{background:#b91c1c;border-color:#b91c1c}

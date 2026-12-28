@@ -139,6 +139,39 @@ function DataTable({ columns, rows, empty = 'No records found' }) {
   </tbody></table></div>;
 }
 
+function CandidateImagePreview({ document, alt, kind, onClick, fallbackLabel }) {
+  const [src,setSrc]=useState('');
+  const [loadError,setLoadError]=useState('');
+  useEffect(()=>{
+    if(!document?.url)return;
+    let active=true;
+    let objectUrl;
+    const controller=new AbortController();
+    const token=localStorage.getItem('lofa-token')||sessionStorage.getItem('lofa-token');
+    fetch(`${API}${document.url}`,{headers:token?{Authorization:`Bearer ${token}`}:{},credentials:'include',signal:controller.signal})
+      .then(response=>{
+        if(!response.ok)throw new Error(`Could not load ${alt}.`);
+        return response.blob();
+      })
+      .then(blob=>{
+        if(!active)return;
+        objectUrl=URL.createObjectURL(blob);
+        setSrc(objectUrl);
+      })
+      .catch(error=>{
+        if(active&&error.name!=='AbortError')setLoadError(error.message);
+      });
+    return()=>{
+      active=false;
+      controller.abort();
+      if(objectUrl)URL.revokeObjectURL(objectUrl);
+    };
+  },[document?.url,alt]);
+  if(loadError)return <div className="candidate-media-fallback"><span role="status" title={loadError}>Preview unavailable.</span><button type="button" className="document-view-button" onClick={onClick}>{fallbackLabel}</button></div>;
+  if(!src)return <span className="candidate-media-loading" aria-label={`Loading ${alt}`}>Loading...</span>;
+  return <button type="button" className={`candidate-media-preview ${kind}`} aria-label={`View full-size ${alt}`} onClick={onClick}><img src={src} alt={alt} loading="lazy" decoding="async"/></button>;
+}
+
 function Members() {
   const [rows, setRows] = useState([]), [q, setQ] = useState(''), [open, setOpen] = useState(false);
   const [editing, setEditing] = useState(null), [error, setError] = useState('');
@@ -275,7 +308,7 @@ function Candidates() {
   };
   return <>
     <PageHeader title="Candidate Registration" subtitle="Nominate and approve candidates" action={<button className="primary" onClick={()=>setOpen(true)}><Plus/> Add Candidate</button>} />
-    <section className="panel"><DataTable columns={['applicationId','name','membershipId','position','partyName','partyLogo','candidatePhoto','status','documents','actions']} rows={rows.map(r=>({...r,applicationId:safeText(r.applicationId)||'—',partyName:safeText(r.partyName)||'—',partyLogo:r.partyLogo?<button className="document-view-button" onClick={()=>viewDocument(r.partyLogo).catch(err=>alert(err.message))}>View logo</button>:'—',candidatePhoto:r.candidatePhoto?<button className="document-view-button" onClick={()=>viewDocument(r.candidatePhoto).catch(err=>alert(err.message))}>View photo</button>:'—',status:<span className={`badge ${statusClass(r.status)}`}>{safeText(r.status)}</span>,documents:Array.isArray(r.documents)&&r.documents.length?<div className="candidate-document-actions">{r.documents.map((d,i)=><button className="document-view-button" key={d.url||i} onClick={()=>viewDocument(d).catch(err=>alert(err.message))}>View Document</button>)}</div>:'—',actions:<select className="candidate-action-select" value="" onChange={e=>setCandidateAction(r,e.target.value)}><option value="">Actions</option><option value="Approved">Approve</option><option value="Rejected">Reject</option><option value="Correction Required">Request Correction</option><option value="Disqualified">Disqualify</option><option value="Delete">Delete Candidate</option></select>}))} /></section>
+    <section className="panel"><DataTable columns={['applicationId','name','membershipId','position','partyName','partyLogo','candidatePhoto','status','documents','actions']} rows={rows.map(r=>({...r,applicationId:safeText(r.applicationId)||'—',partyName:safeText(r.partyName)||'—',partyLogo:r.partyLogo?<CandidateImagePreview key={r.partyLogo.url} document={r.partyLogo} alt={`${safeText(r.partyName)||'Party'} logo`} kind="party-logo" fallbackLabel="View logo" onClick={()=>viewDocument(r.partyLogo).catch(err=>alert(err.message))}/>: '—',candidatePhoto:r.candidatePhoto?<CandidateImagePreview key={r.candidatePhoto.url} document={r.candidatePhoto} alt={`${safeText(r.name)} candidate photo`} kind="candidate-photo" fallbackLabel="View photo" onClick={()=>viewDocument(r.candidatePhoto).catch(err=>alert(err.message))}/>: '—',status:<span className={`badge ${statusClass(r.status)}`}>{safeText(r.status)}</span>,documents:Array.isArray(r.documents)&&r.documents.length?<div className="candidate-document-actions">{r.documents.map((d,i)=><button className="document-view-button" key={d.url||i} onClick={()=>viewDocument(d).catch(err=>alert(err.message))}>View Document</button>)}</div>:'—',actions:<select className="candidate-action-select" value="" onChange={e=>setCandidateAction(r,e.target.value)}><option value="">Actions</option><option value="Approved">Approve</option><option value="Rejected">Reject</option><option value="Correction Required">Request Correction</option><option value="Disqualified">Disqualify</option><option value="Delete">Delete Candidate</option></select>}))} /></section>
     {open&&<Modal title="Candidate Nomination" onClose={()=>setOpen(false)}><form className="form-grid" onSubmit={submit}>
       <label>Candidate full name<input value={form.name} onChange={e=>setForm({...form,name:e.target.value})} required/></label>
       <label>Membership ID<input value={form.membershipId} onChange={e=>setForm({...form,membershipId:e.target.value})} required/></label>
