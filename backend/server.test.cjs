@@ -430,12 +430,58 @@ test('health and public candidates endpoints work', async t => {
   });
   assert.equal(thirdPositionCandidate.status, 201);
 
+  const completedCandidateSchedule = await saveSchedule('candidate', {
+    openDate: '2020-01-01',
+    openTime: '00:00',
+    closeDate: '2020-01-02',
+    closeTime: '00:00',
+    timezone: 'Africa/Kigali',
+  });
+  assert.equal(completedCandidateSchedule.status, 200);
+  const electionOpening = rwandaWallTime(Date.now() - 2 * 60 * 1000);
+  const electionClosing = rwandaWallTime(Date.now() + 60 * 60 * 1000);
+  const savedElectionSchedule = await saveSchedule('election', {
+    name: '2026 Lofa Students Association Election',
+    openDate: electionOpening.date,
+    openTime: electionOpening.time,
+    closeDate: electionClosing.date,
+    closeTime: electionClosing.time,
+    timezone: 'Africa/Kigali',
+  });
+  assert.equal(savedElectionSchedule.status, 200);
+  assert.equal((await request('/api/elections/1', {
+    method: 'PUT',
+    token: loginBody.token,
+    body: { status: 'Draft' },
+  })).status, 200);
+  const beforeFinalization = await request('/api/public/voting/verify', {
+    method: 'POST',
+    body: { membershipId: 'LSA-2026-001', email: 'mary@example.com', dateOfBirth: '1998-02-14' },
+  });
+  assert.equal(beforeFinalization.status, 409);
+  assert.equal((await beforeFinalization.json()).error, 'Voting is not currently open.');
+  const finalizedElectionResponse = await request('/api/elections/1/finalize', {
+    method: 'POST',
+    token: loginBody.token,
+  });
+  assert.equal(finalizedElectionResponse.status, 200);
+  const finalizedElection = await finalizedElectionResponse.json();
+  assert.equal(finalizedElection.status, 'Open');
+  assert.equal(finalizedElection.startDate, `${electionOpening.date}T${electionOpening.time}`);
+  assert.equal(finalizedElection.endDate, `${electionClosing.date}T${electionClosing.time}`);
+  assert.equal((await request('/api/elections/1', {
+    method: 'PUT',
+    token: loginBody.token,
+    body: { status: 'Upcoming' },
+  })).status, 200);
+
   const voterVerification = await request('/api/public/voting/verify', {
     method: 'POST',
     body: { membershipId: 'LSA-2026-001', email: 'mary@example.com', dateOfBirth: '1998-02-14' },
   });
   assert.equal(voterVerification.status, 200);
   const voterVerificationBody = await voterVerification.json();
+  assert.equal(voterVerificationBody.election.id, 1);
   assert.equal(voterVerificationBody.positions.length, 3);
   const incompleteBallot = await request('/api/public/voting/submit', {
     method: 'POST',

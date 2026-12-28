@@ -448,6 +448,7 @@ function Elections() {
   };
   const electionAction=async(election,action)=>{
     const prompts={
+      finalize:`Finalize "${safeText(election.name)}" using the saved election preparation dates? Voting will open automatically during that scheduled period.`,
       publish:`Publish final results for "${safeText(election.name)}"?`,
       unpublish:`Unpublish final results for "${safeText(election.name)}"?`,
       duplicate:`Create a draft copy of "${safeText(election.name)}"?`,
@@ -480,12 +481,17 @@ function Elections() {
         return;
       }
       const routes={
+        finalize:{path:`/api/elections/${election.id}/finalize`,method:'POST'},
         publish:{path:`/api/elections/${election.id}/publish`,method:'POST'},
         unpublish:{path:`/api/elections/${election.id}/unpublish`,method:'POST'},
         duplicate:{path:`/api/elections/${election.id}/duplicate`,method:'POST'},
         delete:{path:`/api/elections/${election.id}`,method:'DELETE'},
       };
       await api(routes[action].path,{method:routes[action].method});
+      if(action==='finalize') {
+        setSchedules(current=>({...current,election:{...current.election,finalized:true}}));
+        setScheduleEditing(current=>({...current,election:false}));
+      }
       await load();
     } catch(error) {
       alert(error.message);
@@ -513,7 +519,7 @@ function Elections() {
       opening:`${safeText(current.openDate)} ${safeText(current.openTime)}`,
       closing:`${safeText(current.closeDate)} ${safeText(current.closeTime)}`,
       timezone:safeText(current.timezone==='Africa/Kigali'?'Rwanda time (Africa/Kigali)':current.timezone),
-      actions:<div className="row-actions schedule-actions">{schedules?.[stage]?.status!=='Cancelled'&&<button className="schedule-cancel-button" onClick={()=>scheduleAction(stage,'cancel')}>Cancel</button>}<button onClick={()=>scheduleAction(stage,'reschedule')}>Reschedule</button><button className="reject-button" onClick={()=>scheduleAction(stage,'delete')}>Delete</button></div>,
+      actions:<div className="row-actions schedule-actions">{schedules?.[stage]?.finalized?<span className="badge">Finalized</span>:<>{schedules?.[stage]?.status!=='Cancelled'&&<button className="schedule-cancel-button" onClick={()=>scheduleAction(stage,'cancel')}>Cancel</button>}<button onClick={()=>scheduleAction(stage,'reschedule')}>Reschedule</button><button className="reject-button" onClick={()=>scheduleAction(stage,'delete')}>Delete</button></>}</div>,
     }]}/></section>;
   };
   return <><PageHeader title="Election Management" subtitle="Sequential election schedules and election records" action={<button className="primary" onClick={()=>setOpen(true)}><Plus/> Create Election</button>}/>
@@ -523,8 +529,25 @@ function Elections() {
     {scheduleCard('candidate','CANDIDATE REGISTRATION SCHEDULE')}
     {scheduleRecord('candidate','CANDIDATE REGISTRATION SCHEDULE')}
     {scheduleCard('election','ELECTION PREPARATION AND SCHEDULE')}
+    <p className="schedule-timezone">After saving these dates, finalize the matching draft election below. Voting will open automatically during this period.</p>
     {scheduleRecord('election','ELECTION PREPARATION AND SCHEDULE')}
-    <section className="panel election-record-panel"><PageHeader title="ELECTION RECORDS" subtitle="LOFA STUDENTS ASSOCIATION | OFFICIAL ELECTION RECORDS" className="record-table-heading"/><DataTable columns={['name','status','startDate','endDate','actions']} rows={rows.map(election=>({...election,name:<>{safeText(election.name)}{election.testOnly&&<span className="election-test-badge">Test</span>}</>,status:<span className={`status ${statusClass(election.status)}`}>{safeText(election.status)}</span>,actions:<div className="row-actions election-record-actions"><button onClick={()=>setTestFlag(election,!election.testOnly)}>{election.testOnly?'Remove test mark':'Mark as test'}</button>{election.published?<button className="schedule-cancel-button" onClick={()=>electionAction(election,'unpublish')}>Unpublish</button>:election.certified&&<button className="primary" onClick={()=>electionAction(election,'publish')}>Publish</button>}<button onClick={()=>electionAction(election,'download')}>Download</button><button onClick={()=>electionAction(election,'duplicate')}>Duplicate</button><button className="reject-button" onClick={()=>electionAction(election,'delete')}>Delete</button></div>}))}/></section>{open&&<Modal title="Create Election" onClose={()=>setOpen(false)}><form className="form-grid" onSubmit={submit}><label className="span-2">Election name<input value={form.name} onChange={e=>setForm({...form,name:e.target.value})} required/></label><label>Start date & time<input type="datetime-local" value={form.startDate} onChange={e=>setForm({...form,startDate:e.target.value})} required/></label><label>Closing date & time<input type="datetime-local" value={form.endDate} onChange={e=>setForm({...form,endDate:e.target.value})} required/></label><label className="span-2 declaration"><input type="checkbox" checked={form.testOnly} onChange={e=>setForm({...form,testOnly:e.target.checked})}/> Mark as a test election (Development Mode can remove it and its voting data)</label><div className="form-actions"><button type="button" className="secondary" onClick={()=>setOpen(false)}>Cancel</button><button className="primary">Create Election</button></div></form></Modal>}</>;
+    <section className="panel election-record-panel">
+      <PageHeader title="ELECTION RECORDS" subtitle="LOFA STUDENTS ASSOCIATION | OFFICIAL ELECTION RECORDS" className="record-table-heading"/>
+      <DataTable columns={['name','status','startDate','endDate','actions']} rows={rows.map(election=>({
+        ...election,
+        name:<>{safeText(election.name)}{election.testOnly&&<span className="election-test-badge">Test</span>}</>,
+        status:<span className={`status ${statusClass(election.status)}`}>{safeText(election.status)}</span>,
+        actions:<div className="row-actions election-record-actions">
+          {election.status==='Draft'&&!election.testOnly&&<button className="primary" onClick={()=>electionAction(election,'finalize')}>Finalize &amp; Schedule</button>}
+          <button onClick={()=>setTestFlag(election,!election.testOnly)}>{election.testOnly?'Remove test mark':'Mark as test'}</button>
+          {election.published?<button className="schedule-cancel-button" onClick={()=>electionAction(election,'unpublish')}>Unpublish</button>:election.certified&&<button className="primary" onClick={()=>electionAction(election,'publish')}>Publish</button>}
+          <button onClick={()=>electionAction(election,'download')}>Download</button>
+          <button onClick={()=>electionAction(election,'duplicate')}>Duplicate</button>
+          <button className="reject-button" onClick={()=>electionAction(election,'delete')}>Delete</button>
+        </div>,
+      }))}/>
+    </section>
+    {open&&<Modal title="Create Election" onClose={()=>setOpen(false)}><form className="form-grid" onSubmit={submit}><label className="span-2">Election name<input value={form.name} onChange={e=>setForm({...form,name:e.target.value})} required/></label><label>Start date & time<input type="datetime-local" value={form.startDate} onChange={e=>setForm({...form,startDate:e.target.value})} required/></label><label>Closing date & time<input type="datetime-local" value={form.endDate} onChange={e=>setForm({...form,endDate:e.target.value})} required/></label><label className="span-2 declaration"><input type="checkbox" checked={form.testOnly} onChange={e=>setForm({...form,testOnly:e.target.checked})}/> Mark as a test election (Development Mode can remove it and its voting data)</label><div className="form-actions"><button type="button" className="secondary" onClick={()=>setOpen(false)}>Cancel</button><button className="primary">Create Election</button></div></form></Modal>}</>;
 }
 
 function Ballot() {

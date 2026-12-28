@@ -169,7 +169,7 @@ const identityVerifyLimiter = rateLimit({ windowMs: 15 * 60 * 1000, limit: 10, s
 const openElection = () => state.elections.find(election => {
   const start = electionTimestamp(election.startDate);
   const end = electionTimestamp(election.endDate);
-  return election.status === 'Open' &&
+  return ['Open', 'Upcoming'].includes(election.status) &&
     start !== null &&
     end !== null &&
     Date.now() >= start &&
@@ -1127,9 +1127,10 @@ app.delete('/api/election-schedules/:stage', auth(['admin', 'superadmin']), (req
 app.put('/api/election-schedules/:stage', auth(['admin', 'superadmin']), (req, res) => {
   const stage = req.params.stage;
   if (!['registration', 'candidate', 'election'].includes(stage)) return res.status(404).json({ error: 'Unknown election stage' });
-  if (['registration', 'candidate'].includes(stage) && !scheduleBounds(req.body)) {
+  if (!scheduleBounds(req.body)) {
     return res.status(400).json({ error: 'Set valid opening and closing dates, times, and timezone before scheduling this stage.' });
   }
+  if (stage === 'election' && state.schedules.election.finalized) return res.status(409).json({ error: 'A finalized election schedule cannot be changed.' });
   if (stage === 'candidate') {
     if (scheduleStatus(state.schedules.registration) !== 'Closed') return res.status(409).json({ error: 'Complete and close member registration before candidate registration.' });
     if (state.members.some(m => m.status === 'Pending')) return res.status(409).json({ error: 'All membership applications must be verified before candidate registration.' });
@@ -1152,14 +1153,26 @@ app.put('/api/election-schedules/:stage', auth(['admin', 'superadmin']), (req, r
 app.post('/api/elections/:id/finalize', auth(['admin', 'superadmin']), (req, res) => {
   const election = state.elections.find(e => e.id === Number(req.params.id));
   if (!election) return res.status(404).json({ error: 'Election not found' });
-  if (state.schedules.election.status !== 'Scheduled') return res.status(409).json({ error: 'Save and schedule election preparation before finalization.' });
+  const schedule = state.schedules.election;
+  const bounds = scheduleBounds(schedule);
+  if (schedule.status !== 'Scheduled' || !bounds) return res.status(409).json({ error: 'Save valid election preparation dates before finalization.' });
+  if (String(schedule.name || '').trim().toLowerCase() !== String(election.name || '').trim().toLowerCase()) {
+    return res.status(409).json({ error: 'Set the election preparation name to match this election record before finalization.' });
+  }
+  if (bounds.end < Date.now()) return res.status(409).json({ error: 'The scheduled voting period has already ended. Reschedule it before finalization.' });
+  if (election.status !== 'Draft') return res.status(409).json({ error: 'Only draft elections can be finalized.' });
   if (state.candidates.filter(c => c.status === 'Approved').length === 0) return res.status(409).json({ error: 'At least one approved candidate is required.' });
   if (state.members.filter(m => m.status === 'Approved').length === 0) return res.status(409).json({ error: 'At least one approved member is required.' });
-  election.status = 'Upcoming';
+  election.startDate = `${schedule.openDate}T${schedule.openTime || '00:00'}`;
+  election.endDate = `${schedule.closeDate}T${schedule.closeTime || '23:59'}`;
+  election.status = bounds.start <= Date.now() ? 'Open' : 'Upcoming';
   election.finalized = true;
   election.finalizedAt = now();
+  schedule.finalized = true;
   audit(`Election finalized: ${election.name}`, req.user.name);
   persistState();
+  io.emit('election-update', election);
+  io.emit('schedule-update', state.schedules);
   res.json(election);
 });
 
