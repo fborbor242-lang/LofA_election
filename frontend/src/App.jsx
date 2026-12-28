@@ -1,4 +1,4 @@
-import { Component, useCallback, useEffect, useState } from 'react';
+import { Component, useCallback, useEffect, useRef, useState } from 'react';
 import { io } from 'socket.io-client';
 import {
   LayoutDashboard, Users, UserPlus, BriefcaseBusiness, CalendarDays, Vote,
@@ -337,6 +337,7 @@ function Elections() {
   const [scheduleSaving,setScheduleSaving]=useState({});
   const [scheduleEditing,setScheduleEditing]=useState({});
   const [scheduleLoadError,setScheduleLoadError]=useState('');
+  const scheduleCardRefs=useRef({});
   const load=()=>api('/api/elections').then(data=>setRows(Array.isArray(data)?data:[])).catch(()=>setRows([]));useEffect(() => { load(); }, []);
   useEffect(()=>{api('/api/settings').then(data=>setDevelopmentMode(data.developmentMode===true)).catch(()=>setDevelopmentMode(false));},[]);
   useEffect(()=>{api('/api/election-schedules').then(data=>{if(data&&typeof data==='object'){setSchedules(data);setScheduleForms({registration:data.registration||{},candidate:data.candidate||{},election:data.election||{}});setScheduleLoadError('');}}).catch(error=>setScheduleLoadError(error.message))},[]);
@@ -367,6 +368,11 @@ function Elections() {
     if(action==='reschedule'){
       setScheduleEditing(current=>({...current,[stage]:true}));
       setScheduleFeedback(current=>({...current,[stage]:{message:'Edit the schedule above, then save the new dates and times.'}}));
+      requestAnimationFrame(()=>{
+        const card=scheduleCardRefs.current[stage];
+        card?.scrollIntoView({behavior:'smooth',block:'center'});
+        card?.querySelector('input[type="date"]')?.focus({preventScroll:true});
+      });
       return;
     }
     const verb=action==='cancel'?'Cancel':action==='delete'?'Delete':'';
@@ -458,10 +464,12 @@ function Elections() {
   const scheduleCard=(stage,title)=>{
     const current=scheduleForms[stage]||{};
     const feedback=scheduleFeedback[stage];
-    return <section className="panel schedule-card" key={stage}><div className="panel-title"><h3>{title}</h3><span className={`badge ${statusClass(schedules?.[stage]?.status)}`}>{safeText(schedules?.[stage]?.status||'Draft')}</span></div>
+    const saved=hasSavedSchedule(stage);
+    const locked=saved&&!scheduleEditing[stage];
+    return <section className="panel schedule-card" key={stage} ref={element=>{scheduleCardRefs.current[stage]=element;}}><div className="panel-title"><h3>{title}</h3><span className={`badge ${statusClass(schedules?.[stage]?.status)}`}>{safeText(schedules?.[stage]?.status||'Draft')}</span></div>
       <p className="schedule-timezone">Schedule times use {safeText(current.timezone==='Africa/Kigali'?'Rwanda time (Africa/Kigali)':current.timezone||'Rwanda time (Africa/Kigali)')}.</p>
       {feedback&&<div className={feedback.error?'alert error':'status-result'} role={feedback.error?'alert':'status'}>{feedback.error||feedback.message}</div>}
-      <div className="form-grid schedule-grid">{stage==='election'&&<label className="span-2">Election name<input value={current.name||''} onChange={e=>changeSchedule(stage,'name',e.target.value)}/></label>}<label>Opening date<input type="date" value={current.openDate||''} onChange={e=>changeSchedule(stage,'openDate',e.target.value)}/></label><label>Opening time<input type="time" value={current.openTime||''} onChange={e=>changeSchedule(stage,'openTime',e.target.value)}/></label><label>Closing date<input type="date" value={current.closeDate||''} onChange={e=>changeSchedule(stage,'closeDate',e.target.value)}/></label><label>Closing time<input type="time" value={current.closeTime||''} onChange={e=>changeSchedule(stage,'closeTime',e.target.value)}/></label><div className="form-actions"><button type="button" className="primary" onClick={()=>saveSchedule(stage)} disabled={scheduleSaving[stage]}>{scheduleSaving[stage]?'Saving...':scheduleEditing[stage]?'Update Schedule':'Save Schedule'}</button></div></div>
+      <div className="form-grid schedule-grid">{stage==='election'&&<label className="span-2">Election name<input value={current.name||''} disabled={locked} onChange={e=>changeSchedule(stage,'name',e.target.value)}/></label>}<label>Opening date<input type="date" value={current.openDate||''} disabled={locked} onChange={e=>changeSchedule(stage,'openDate',e.target.value)}/></label><label>Opening time<input type="time" value={current.openTime||''} disabled={locked} onChange={e=>changeSchedule(stage,'openTime',e.target.value)}/></label><label>Closing date<input type="date" value={current.closeDate||''} disabled={locked} onChange={e=>changeSchedule(stage,'closeDate',e.target.value)}/></label><label>Closing time<input type="time" value={current.closeTime||''} disabled={locked} onChange={e=>changeSchedule(stage,'closeTime',e.target.value)}/></label><div className="form-actions"><button type="button" className="primary" onClick={()=>saveSchedule(stage)} disabled={scheduleSaving[stage]||locked}>{scheduleSaving[stage]?'Saving...':scheduleEditing[stage]?'Update Schedule':saved?'Schedule Saved':'Save Schedule'}</button></div></div>
     </section>;
   };
   const scheduleRecord=(stage,title)=>{
