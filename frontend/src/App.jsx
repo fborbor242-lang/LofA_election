@@ -38,6 +38,13 @@ function api(path, options = {}) {
       });
       clearTimeout(timeout);
       const data = r.status === 204 ? null : await r.json();
+      if (r.status === 401 && data?.error === 'Invalid or expired session' && token) {
+        for (const storage of [localStorage, sessionStorage]) {
+          storage.removeItem('lofa-token');
+          storage.removeItem('lofa-user');
+        }
+        window.location.replace('/login?session=expired');
+      }
       if (!r.ok) throw new Error(data.error || 'Request failed');
       return data;
     } catch (error) {
@@ -63,7 +70,9 @@ function Login() {
   const [email, setEmail] = useState('');
   const [password, setPassword] = useState('');
   const [showPassword, setShowPassword] = useState(false);
-  const [error, setError] = useState('');
+  const [error, setError] = useState(() => new URLSearchParams(window.location.search).get('session') === 'expired'
+    ? 'Your session expired or is no longer valid. Please sign in again.'
+    : '');
   const submit = async e => {
     e.preventDefault();
     try {
