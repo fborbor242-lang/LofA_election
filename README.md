@@ -25,7 +25,7 @@ Development administrator login:
 - Email: `admin@lofa.org`
 - Password: `Admin@123`
 
-Only administrators can sign in. Members register during the administrator-scheduled registration period, then use their registered email, Membership ID and date of birth to apply as a candidate or vote. Candidate applications are also limited to the period scheduled by the administrator and can be tracked by the generated application ID. Schedule dates and times use Rwanda time (`Africa/Kigali`).
+Only administrators can sign in. Members register during the administrator-scheduled registration period, then use their registered email, Membership ID and date of birth to apply as a candidate or vote. The public candidate identity form is shown only while candidate registration is open, and applications can be tracked by their generated application ID. Administrators can cancel, reschedule or delete stage schedules, manage candidate applications and edit or delete positions. Candidate supporting documents are stored with application state for authenticated downloads. Schedule dates and times use Rwanda time (`Africa/Kigali`).
 
 Change the development password in production.
 

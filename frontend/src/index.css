@@ -88,3 +88,11 @@
 .login-password-toggle svg{width:18px;height:18px}
 .schedule-timezone{margin:10px 0;color:#718096;font-size:11px}
 .schedule-card>.status-result,.schedule-card>.alert{margin:10px 0}
+.schedule-record{padding:14px}
+.schedule-actions{flex-wrap:wrap}
+.row-actions button.schedule-cancel-button{background:#f59e0b;border-color:#d97706;color:white}
+.row-actions button.schedule-cancel-button:hover{background:#d97706}
+.row-actions button.reject-button{background:#dc2626;border-color:#dc2626;color:white}
+.row-actions button.reject-button:hover{background:#b91c1c}
+.candidate-action-select option{background:white;color:#10234a}
+.candidate-action-select:disabled,.schedule-grid input:disabled{background:#f2f5fa;color:#718096;cursor:not-allowed}

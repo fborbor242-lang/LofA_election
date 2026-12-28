@@ -24,15 +24,25 @@ const pool = process.env.DATABASE_URL ? new Pool({ connectionString: process.env
 const uploadDir = path.join(__dirname, 'uploads');
 if (!fs.existsSync(uploadDir)) fs.mkdirSync(uploadDir, { recursive: true });
 const candidateUpload = multer({
-  storage: multer.diskStorage({
-    destination: uploadDir,
-    filename: (_req, file, cb) => cb(null, `${Date.now()}-${crypto.randomBytes(8).toString('hex')}${path.extname(file.originalname).toLowerCase()}`)
-  }),
+  storage: multer.memoryStorage(),
   limits: { fileSize: 5 * 1024 * 1024, files: 5 },
   fileFilter: (_req, file, cb) => {
     const allowed = ['.pdf', '.jpg', '.jpeg', '.png'];
     cb(allowed.includes(path.extname(file.originalname).toLowerCase()) ? null : new Error('Only PDF, JPG and PNG documents are allowed'), allowed.includes(path.extname(file.originalname).toLowerCase()));
   }
+});
+app.get('/api/candidates/:id/documents/:documentId', auth(['admin', 'superadmin']), (req, res) => {
+  const candidate = state.candidates.find(item => item.id === Number(req.params.id));
+  const document = candidate?.documents?.find(item => item.id === req.params.documentId);
+  if (!document?.data) return res.status(404).json({ error: 'Supporting document not found. Older uploaded files may no longer be available.' });
+  const contents = Buffer.from(document.data, 'base64');
+  res.set({
+    'Content-Type': document.type || 'application/octet-stream',
+    'Content-Length': contents.length,
+    'Content-Disposition': `inline; filename="${path.basename(document.name || 'supporting-document').replace(/["\\]/g, '_')}"`,
+    'X-Content-Type-Options': 'nosniff',
+  });
+  res.send(contents);
 });
 const passportUpload = multer({
   storage: multer.diskStorage({
@@ -116,20 +126,18 @@ const scheduleBounds = schedule => {
   if (start === null || end === null || start > end) return null;
   return { start, end };
 };
-const scheduleIsOpen = schedule => {
-  const bounds = scheduleBounds(schedule);
-  return Boolean(bounds && Date.now() >= bounds.start && Date.now() <= bounds.end);
-};
 const scheduleStatus = schedule => {
+  if (schedule?.status === 'Cancelled') return 'Cancelled';
   const bounds = scheduleBounds(schedule);
   if (!bounds) return 'Draft';
   if (Date.now() < bounds.start) return 'Scheduled';
   if (Date.now() > bounds.end) return 'Closed';
   return 'Open';
 };
+const scheduleIsOpen = schedule => scheduleStatus(schedule) === 'Open';
 const schedulesWithCurrentStatus = () => Object.fromEntries(Object.entries(state.schedules).map(([stage, schedule]) => [
   stage,
-  { ...schedule, status: scheduleBounds(schedule) ? scheduleStatus(schedule) : schedule.status },
+  { ...schedule, status: scheduleStatus(schedule) },
 ]));
 const electionTimestamp = value => {
   if (!value) return null;
@@ -196,6 +204,11 @@ const state = {
 };
 
 const nextMemberId = () => state.members.reduce((maxId, member) => Math.max(maxId, Number(member.id) || 0), 0) + 1;
+const nextCandidateId = () => state.candidates.reduce((maxId, candidate) => Math.max(maxId, Number(candidate.id) || 0), 0) + 1;
+const candidateWithoutDocumentData = candidate => ({
+  ...candidate,
+  documents: (candidate.documents || []).map(({ data, ...document }) => document),
+});
 
 async function initPostgres() {
   if (!pool) return;
@@ -364,7 +377,7 @@ app.get('/api/public/candidates', (_req, res) => {
   const approved = state.candidates.filter(c => c.status === 'Approved');
   res.json(state.positions.map(position => ({
     ...position,
-    candidates: approved.filter(candidate => candidate.positionId === position.id),
+    candidates: approved.filter(candidate => candidate.positionId === position.id).map(({ documents, ...candidate }) => candidate),
   })).filter(position => position.candidates.length));
 });
 
@@ -500,7 +513,7 @@ app.get('/api/public/member-status/:reference', (req, res) => {
 
 app.post('/api/public/candidate-applications/verify', identityVerifyLimiter, (req, res) => {
   if (!scheduleIsOpen(state.schedules.candidate)) {
-    return res.status(409).json({ error: 'Candidate registration is not currently scheduled. Please check the election timetable.' });
+    return res.status(409).json({ error: 'Candidate registration is not yet open. Visit the Election Timetable.' });
   }
   const member = state.members.find(item =>
     String(item.membershipId || '').trim().toLowerCase() === String(req.body?.membershipId || '').trim().toLowerCase()
@@ -517,7 +530,7 @@ app.post('/api/public/candidate-applications/verify', identityVerifyLimiter, (re
 });
 
 app.post('/api/public/candidate-applications', publicToken('candidate-application'), (req, res, next) => {
-  if (!scheduleIsOpen(state.schedules.candidate)) return res.status(409).json({ error: 'Candidate registration is not currently scheduled.' });
+  if (!scheduleIsOpen(state.schedules.candidate)) return res.status(409).json({ error: 'Candidate registration is not yet open. Visit the Election Timetable.' });
   candidateUpload.array('documents', 5)(req, res, next);
 }, (req, res) => {
   const member = state.members.find(item => item.id === req.publicClaims.memberId && item.status === 'Approved');
@@ -530,9 +543,19 @@ app.post('/api/public/candidate-applications', publicToken('candidate-applicatio
     candidate.positionId === position.id
   )) return res.status(409).json({ error: 'You have already applied for this position.' });
 
-  const documents = (req.files || []).map(file => ({ name: file.originalname, url: `/api/uploads/${file.filename}`, type: file.mimetype }));
+  const candidateId = nextCandidateId();
+  const documents = (req.files || []).map(file => {
+    const id = crypto.randomUUID();
+    return {
+      id,
+      name: file.originalname,
+      type: file.mimetype,
+      data: file.buffer.toString('base64'),
+      url: `/api/candidates/${candidateId}/documents/${id}`,
+    };
+  });
   const candidate = {
-    id: state.candidates.length + 1,
+    id: candidateId,
     applicationId: `LSA-C-${new Date().getFullYear()}-${crypto.randomBytes(4).toString('hex').toUpperCase()}`,
     name: member.name,
     membershipId: member.membershipId,
@@ -764,10 +787,20 @@ app.delete('/api/members/:id', auth(['admin', 'superadmin']), (req, res) => {
   res.status(204).end();
 });
 
-app.get('/api/candidates', auth(['admin', 'superadmin', 'committee']), (_req, res) => res.json(state.candidates));
+app.get('/api/candidates', auth(['admin', 'superadmin', 'committee']), (_req, res) => res.json(state.candidates.map(candidateWithoutDocumentData)));
 app.post('/api/candidates', auth(['admin', 'superadmin']), candidateUpload.array('documents', 5), (req, res) => {
   const body = { ...req.body, positionId: Number(req.body.positionId), declaration: req.body.declaration === 'true' || req.body.declaration === true };
-  const documents = (req.files || []).map(file => ({ name: file.originalname, url: `/api/uploads/${file.filename}`, type: file.mimetype }));
+  const candidateId = nextCandidateId();
+  const documents = (req.files || []).map(file => {
+    const id = crypto.randomUUID();
+    return {
+      id,
+      name: file.originalname,
+      type: file.mimetype,
+      data: file.buffer.toString('base64'),
+      url: `/api/candidates/${candidateId}/documents/${id}`,
+    };
+  });
   const member = state.members.find(m => String(m.membershipId || '').toLowerCase() === String(body.membershipId || '').toLowerCase());
   if (!member || member.status !== 'Approved') return res.status(400).json({ error: 'Candidate must be an approved registered member' });
   const position = state.positions.find(p => p.id === body.positionId);
@@ -775,7 +808,7 @@ app.post('/api/candidates', auth(['admin', 'superadmin']), candidateUpload.array
   if (!body.declaration) return res.status(400).json({ error: 'Candidate declaration is required' });
   if (state.candidates.some(c => String(c.membershipId || '').toLowerCase() === String(member.membershipId || '').toLowerCase() && c.positionId === position.id)) return res.status(409).json({ error: 'Member already nominated for this position' });
   const candidate = {
-    id: state.candidates.length + 1,
+    id: candidateId,
     applicationId: `LSA-C-${new Date().getFullYear()}-${crypto.randomBytes(4).toString('hex').toUpperCase()}`,
     ...body,
     name: body.name || member.name,
@@ -790,7 +823,7 @@ app.post('/api/candidates', auth(['admin', 'superadmin']), candidateUpload.array
   persistState();
   state.notifications.unshift({ id: state.notifications.length + 1, role: 'admin', title: 'Candidate added by administrator', message: `${candidate.name} was added for ${position.name}.`, read: false, time: now() });
   io.emit('notification', { role: 'admin', title: 'Candidate added by administrator', message: `${candidate.name} was added for ${position.name}.` });
-  res.status(201).json(candidate);
+  res.status(201).json(candidateWithoutDocumentData(candidate));
 });
 app.put('/api/candidates/:id', auth(['admin', 'superadmin']), (req, res) => {
   const i = state.candidates.findIndex(c => c.id === Number(req.params.id));
@@ -815,12 +848,29 @@ app.put('/api/candidates/:id', auth(['admin', 'superadmin']), (req, res) => {
     io.emit('notification', notification);
   }
   persistState();
-  res.json(state.candidates[i]);
+  res.json(candidateWithoutDocumentData(state.candidates[i]));
+});
+app.delete('/api/candidates/:id', auth(['admin', 'superadmin']), (req, res) => {
+  const index = state.candidates.findIndex(candidate => candidate.id === Number(req.params.id));
+  if (index < 0) return res.status(404).json({ error: 'Candidate not found' });
+  const candidate = state.candidates[index];
+  if (state.elections.some(election => election.status === 'Open' && (election.positions || []).includes(candidate.positionId))) {
+    return res.status(409).json({ error: 'Candidates for a position in an open election cannot be deleted.' });
+  }
+  if (state.ballots.some(ballot => Number(ballot.selections?.[String(candidate.positionId)]) === candidate.id)) {
+    return res.status(409).json({ error: 'This candidate is referenced by a submitted ballot and cannot be deleted.' });
+  }
+  state.candidates.splice(index, 1);
+  audit(`Candidate deleted: ${candidate.name} (${candidate.applicationId || candidate.id})`, req.user.name, 'security');
+  persistState();
+  res.status(204).end();
 });
 
 app.get('/api/positions', auth(), (_req, res) => res.json([...state.positions].sort((a, b) => a.order - b.order)));
 app.post('/api/positions', auth(['admin', 'superadmin']), (req, res) => {
-  const position = { id: state.positions.length + 1, name: req.body.name, order: Number(req.body.order) || state.positions.length + 1, selection: req.body.selection || 'One candidate', status: req.body.status || 'Active' };
+  const name = String(req.body.name || '').trim();
+  if (!name) return res.status(400).json({ error: 'Position name is required.' });
+  const position = { id: Math.max(0, ...state.positions.map(item => Number(item.id) || 0)) + 1, name, order: Number(req.body.order) || state.positions.length + 1, selection: req.body.selection || 'One candidate', status: req.body.status || 'Active' };
   state.positions.push(position);
   audit(`Position created: ${position.name}`, req.user.name);
   persistState();
@@ -829,7 +879,13 @@ app.post('/api/positions', auth(['admin', 'superadmin']), (req, res) => {
 app.put('/api/positions/:id', auth(['admin', 'superadmin']), (req, res) => {
   const i = state.positions.findIndex(p => p.id === Number(req.params.id));
   if (i < 0) return res.status(404).json({ error: 'Position not found' });
-  state.positions[i] = { ...state.positions[i], ...req.body };
+  const updated = { ...state.positions[i], ...req.body };
+  updated.name = String(updated.name || '').trim();
+  updated.order = Number(updated.order);
+  if (!updated.name || !Number.isInteger(updated.order) || updated.order < 1) return res.status(400).json({ error: 'Enter a position name and a valid display order.' });
+  if (!['One candidate', 'Multiple candidates'].includes(updated.selection)) return res.status(400).json({ error: 'Select a valid candidate selection rule.' });
+  if (!['Active', 'Inactive'].includes(updated.status)) return res.status(400).json({ error: 'Select a valid position status.' });
+  state.positions[i] = updated;
   audit(`Position updated: ${state.positions[i].name}`, req.user.name);
   persistState();
   res.json(state.positions[i]);
@@ -837,7 +893,8 @@ app.put('/api/positions/:id', auth(['admin', 'superadmin']), (req, res) => {
 app.delete('/api/positions/:id', auth(['admin', 'superadmin']), (req, res) => {
   const i = state.positions.findIndex(p => p.id === Number(req.params.id));
   if (i < 0) return res.status(404).json({ error: 'Position not found' });
-  if (state.elections.some(e => e.status === 'Open' && e.positions.includes(Number(req.params.id)))) return res.status(409).json({ error: 'Cannot delete a position in an active election' });
+  if (state.elections.some(e => e.positions.includes(Number(req.params.id)))) return res.status(409).json({ error: 'This position is part of an election record and cannot be deleted.' });
+  if (state.candidates.some(candidate => candidate.positionId === Number(req.params.id))) return res.status(409).json({ error: 'Candidates are assigned to this position. Reassign or remove them before deleting it.' });
   const [removed] = state.positions.splice(i, 1);
   audit(`Position deleted: ${removed.name}`, req.user.name);
   persistState();
@@ -863,6 +920,32 @@ app.put('/api/elections/:id', auth(['admin', 'superadmin']), (req, res) => {
 });
 
 app.get('/api/election-schedules', auth(['admin', 'superadmin', 'committee']), (_req, res) => res.json(schedulesWithCurrentStatus()));
+app.patch('/api/election-schedules/:stage/cancel', auth(['admin', 'superadmin']), (req, res) => {
+  const stage = req.params.stage;
+  if (!['registration', 'candidate', 'election'].includes(stage)) return res.status(404).json({ error: 'Unknown election stage' });
+  if (!scheduleBounds(state.schedules[stage]) && stage !== 'election') return res.status(409).json({ error: 'There is no saved schedule to cancel.' });
+  if (stage === 'election' && state.schedules.election.finalized) return res.status(409).json({ error: 'A finalized election schedule cannot be cancelled.' });
+  state.schedules[stage].status = 'Cancelled';
+  audit(`${stage} election schedule cancelled`, req.user.name);
+  persistState();
+  io.emit('schedule-update', state.schedules);
+  res.json(state.schedules[stage]);
+});
+app.delete('/api/election-schedules/:stage', auth(['admin', 'superadmin']), (req, res) => {
+  const stage = req.params.stage;
+  if (!['registration', 'candidate', 'election'].includes(stage)) return res.status(404).json({ error: 'Unknown election stage' });
+  if (stage === 'election' && state.schedules.election.finalized) return res.status(409).json({ error: 'A finalized election schedule cannot be deleted.' });
+  const defaults = {
+    registration: { openDate: '', openTime: '', closeDate: '', closeTime: '', timezone: DEFAULT_SCHEDULE_TIMEZONE, status: 'Draft' },
+    candidate: { openDate: '', openTime: '', closeDate: '', closeTime: '', timezone: DEFAULT_SCHEDULE_TIMEZONE, status: 'Locked' },
+    election: { ...state.schedules.election, openDate: '', openTime: '', closeDate: '', closeTime: '', timezone: DEFAULT_SCHEDULE_TIMEZONE, status: 'Draft', finalized: false },
+  };
+  state.schedules[stage] = defaults[stage];
+  audit(`${stage} election schedule deleted`, req.user.name);
+  persistState();
+  io.emit('schedule-update', state.schedules);
+  res.json(state.schedules[stage]);
+});
 app.put('/api/election-schedules/:stage', auth(['admin', 'superadmin']), (req, res) => {
   const stage = req.params.stage;
   if (!['registration', 'candidate', 'election'].includes(stage)) return res.status(404).json({ error: 'Unknown election stage' });
@@ -880,7 +963,7 @@ app.put('/api/election-schedules/:stage', auth(['admin', 'superadmin']), (req, r
   state.schedules[stage] = {
     ...state.schedules[stage],
     ...req.body,
-    status: stage === 'election' ? 'Scheduled' : scheduleStatus({ ...state.schedules[stage], ...req.body }),
+    status: stage === 'election' ? 'Scheduled' : scheduleStatus({ ...state.schedules[stage], ...req.body, status: 'Scheduled' }),
   };
   audit(`${stage} election schedule saved`, req.user.name);
   persistState();
@@ -933,7 +1016,7 @@ function resultData(election) {
   const positions = positionIds.map(id => state.positions.find(p => p.id === id)).filter(Boolean).map(position => {
     const candidates = state.candidates.filter(c => c.positionId === position.id && c.status === 'Approved').map(candidate => {
       const votes = validBallots.filter(b => b.selections[String(position.id)] === candidate.id).length;
-      return { ...candidate, votes };
+      return { ...candidateWithoutDocumentData(candidate), votes };
     }).sort((a, b) => b.votes - a.votes);
     const totalVotes = candidates.reduce((sum, c) => sum + c.votes, 0);
     const tied = candidates.length > 1 && candidates[0].votes === candidates[1].votes;

@@ -114,6 +114,7 @@ test('health and public candidates endpoints work', async t => {
     body: { membershipId: 'LSA-2026-001', email: 'mary@example.com', dateOfBirth: '1998-02-14' },
   });
   assert.equal(unscheduledCandidate.status, 409);
+  assert.equal((await unscheduledCandidate.json()).error, 'Candidate registration is not yet open. Visit the Election Timetable.');
   assert.equal((await request('/api/public/voting/verify', {
     method: 'POST',
     body: { membershipId: 'LSA-2026-001', email: 'wrong@example.com', dateOfBirth: '1998-02-14' },
@@ -220,12 +221,31 @@ test('health and public candidates endpoints work', async t => {
     closeTime: '00:00',
   });
   assert.equal(closedRegistration.status, 200);
-  const activeCandidateSchedule = await saveSchedule('candidate', {
+  const futureCandidateSchedule = await saveSchedule('candidate', {
+    openDate: offsetDate(1),
+    openTime: '00:00',
+    closeDate: offsetDate(2),
+    closeTime: '23:59',
+    timezone: 'Africa/Kigali',
+  });
+  assert.equal(futureCandidateSchedule.status, 200);
+  assert.equal((await futureCandidateSchedule.json()).status, 'Scheduled');
+  const futureCandidateTimetable = await request('/api/public/timetable').then(response => response.json());
+  assert.equal(futureCandidateTimetable.candidateRegistrationOpen, false);
+  const tooEarlyCandidateVerify = await request('/api/public/candidate-applications/verify', {
+    method: 'POST',
+    body: { membershipId: savedMemberBody.membershipId, email: savedMemberBody.email, dateOfBirth: '1995-04-12' },
+  });
+  assert.equal(tooEarlyCandidateVerify.status, 409);
+  assert.equal((await tooEarlyCandidateVerify.json()).error, 'Candidate registration is not yet open. Visit the Election Timetable.');
+  const activeCandidateScheduleValues = {
     openDate: offsetDate(-1),
     openTime: '00:00',
     closeDate: offsetDate(1),
     closeTime: '23:59',
-  });
+    timezone: 'Africa/Kigali',
+  };
+  const activeCandidateSchedule = await saveSchedule('candidate', activeCandidateScheduleValues);
   assert.equal(activeCandidateSchedule.status, 200);
 
   const wrongCandidateIdentity = await request('/api/public/candidate-applications/verify', {
@@ -240,12 +260,33 @@ test('health and public candidates endpoints work', async t => {
   assert.equal(candidateVerification.status, 200);
   const candidateVerificationBody = await candidateVerification.json();
   assert.ok(candidateVerificationBody.token);
+  const cancelledCandidateSchedule = await request('/api/election-schedules/candidate/cancel', {
+    method: 'PATCH',
+    token: loginBody.token,
+  });
+  assert.equal(cancelledCandidateSchedule.status, 200);
+  assert.equal((await cancelledCandidateSchedule.json()).status, 'Cancelled');
+  const closedCandidateVerify = await request('/api/public/candidate-applications/verify', {
+    method: 'POST',
+    body: { membershipId: savedMemberBody.membershipId, email: savedMemberBody.email, dateOfBirth: '1995-04-12' },
+  });
+  assert.equal(closedCandidateVerify.status, 409);
+  assert.equal((await closedCandidateVerify.json()).error, 'Candidate registration is not yet open. Visit the Election Timetable.');
+  const closedCandidateSubmission = await request('/api/public/candidate-applications', {
+    method: 'POST',
+    token: candidateVerificationBody.token,
+    body: new FormData(),
+  });
+  assert.equal(closedCandidateSubmission.status, 409);
+  assert.equal((await closedCandidateSubmission.json()).error, 'Candidate registration is not yet open. Visit the Election Timetable.');
+  assert.equal((await saveSchedule('candidate', activeCandidateScheduleValues)).status, 200);
 
   const candidateApplicationForm = new FormData();
   candidateApplicationForm.set('positionId', '2');
   candidateApplicationForm.set('biography', 'A verified candidate biography.');
   candidateApplicationForm.set('manifesto', 'A verified candidate manifesto.');
   candidateApplicationForm.set('declaration', 'true');
+  candidateApplicationForm.set('documents', new Blob(['Durable candidate supporting document'], { type: 'application/pdf' }), 'supporting-document.pdf');
   const candidateApplication = await request('/api/public/candidate-applications', {
     method: 'POST',
     token: candidateVerificationBody.token,
@@ -255,6 +296,12 @@ test('health and public candidates endpoints work', async t => {
   const candidateApplicationBody = await candidateApplication.json();
   assert.match(candidateApplicationBody.applicationId, /^LSA-C-\d{4}-[A-F0-9]{8}$/);
   assert.equal(candidateApplicationBody.status, 'Pending');
+  const candidatesWithDocument = await request('/api/candidates', { token: loginBody.token }).then(response => response.json());
+  const savedDocument = candidatesWithDocument.find(candidate => candidate.applicationId === candidateApplicationBody.applicationId).documents[0];
+  assert.equal(Object.hasOwn(savedDocument, 'data'), false);
+  const downloadedDocument = await request(savedDocument.url, { token: loginBody.token });
+  assert.equal(downloadedDocument.status, 200);
+  assert.equal(await downloadedDocument.text(), 'Durable candidate supporting document');
   assert.equal((await request('/api/public/candidate-applications', {
     method: 'POST',
     token: candidateVerificationBody.token,
@@ -304,6 +351,10 @@ test('health and public candidates endpoints work', async t => {
   });
   assert.equal(completeBallot.status, 201);
   assert.ok((await completeBallot.json()).receipt);
+  assert.equal((await request('/api/candidates/3', {
+    method: 'DELETE',
+    token: loginBody.token,
+  })).status, 409);
   assert.equal((await request('/api/public/voting/verify', {
     method: 'POST',
     body: { membershipId: 'LSA-2026-001', email: 'mary@example.com', dateOfBirth: '1998-02-14' },
@@ -344,5 +395,45 @@ test('health and public candidates endpoints work', async t => {
   assert.match(afterDeletionBody.reference, /00004$/);
   const membersAfterDeletion = await request('/api/members', { token: loginBody.token }).then(r => r.json());
   assert.ok(membersAfterDeletion.some(member => member.id === 4));
+
+  const newPosition = await request('/api/positions', {
+    method: 'POST',
+    token: loginBody.token,
+    body: { name: 'Temporary Position', order: 4, selection: 'One candidate', status: 'Active' },
+  });
+  assert.equal(newPosition.status, 201);
+  const temporaryPosition = await newPosition.json();
+  const updatedPosition = await request(`/api/positions/${temporaryPosition.id}`, {
+    method: 'PUT',
+    token: loginBody.token,
+    body: { name: 'Updated Temporary Position', order: 4, selection: 'Multiple candidates', status: 'Inactive' },
+  });
+  assert.equal(updatedPosition.status, 200);
+  assert.equal((await updatedPosition.json()).selection, 'Multiple candidates');
+  const temporaryCandidateForm = new FormData();
+  temporaryCandidateForm.set('membershipId', 'LSA-2026-001');
+  temporaryCandidateForm.set('positionId', String(temporaryPosition.id));
+  temporaryCandidateForm.set('declaration', 'true');
+  const temporaryCandidate = await request('/api/candidates', {
+    method: 'POST',
+    token: loginBody.token,
+    body: temporaryCandidateForm,
+  });
+  assert.equal(temporaryCandidate.status, 201);
+  const temporaryCandidateBody = await temporaryCandidate.json();
+  assert.equal((await request(`/api/candidates/${temporaryCandidateBody.id}`, {
+    method: 'DELETE',
+    token: loginBody.token,
+  })).status, 204);
+  assert.equal((await request(`/api/positions/${temporaryPosition.id}`, {
+    method: 'DELETE',
+    token: loginBody.token,
+  })).status, 204);
+  const deletedRegistrationSchedule = await request('/api/election-schedules/registration', {
+    method: 'DELETE',
+    token: loginBody.token,
+  });
+  assert.equal(deletedRegistrationSchedule.status, 200);
+  assert.equal((await deletedRegistrationSchedule.json()).status, 'Draft');
 });
 

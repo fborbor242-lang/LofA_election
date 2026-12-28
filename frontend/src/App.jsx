@@ -224,6 +224,12 @@ function Candidates() {
   };
   const setCandidateAction=(row,action)=>{
     if(!action)return;
+    if(action==='Delete'){
+      if(!window.confirm(`Permanently delete ${safeText(row.name)} and their application documents?`))return;
+      api(`/api/candidates/${row.id}`,{method:'DELETE'})
+        .then(load).catch(err=>alert(err.message));
+      return;
+    }
     if(action==='Correction Required'){
       const correction=window.prompt(`What corrections are required for ${safeText(row.name)}?`);
       if(!correction||!correction.trim())return;
@@ -240,7 +246,14 @@ function Candidates() {
   const viewDocument=async document=>{
     const token=localStorage.getItem('lofa-token')||sessionStorage.getItem('lofa-token');
     const response=await fetch(`${API}${document.url}`,{headers:token?{Authorization:`Bearer ${token}`}:{},credentials:'include'});
-    if(!response.ok) throw new Error('Could not download supporting document');
+    if(!response.ok) {
+      let message='Could not download supporting document.';
+      try {
+        const data=await response.json();
+        if(data.error) message=data.error;
+      } catch {}
+      throw new Error(message);
+    }
     const blob=await response.blob();
     const objectUrl=URL.createObjectURL(blob);
     const opened=window.open(objectUrl,'_blank','noopener,noreferrer');
@@ -249,7 +262,7 @@ function Candidates() {
   };
   return <>
     <PageHeader title="Candidate Registration" subtitle="Nominate and approve candidates" action={<button className="primary" onClick={()=>setOpen(true)}><Plus/> Add Candidate</button>} />
-    <section className="panel"><DataTable columns={['applicationId','name','membershipId','position','status','documents','actions']} rows={rows.map(r=>({...r,applicationId:safeText(r.applicationId)||'—',status:<span className={`badge ${statusClass(r.status)}`}>{safeText(r.status)}</span>,documents:Array.isArray(r.documents)&&r.documents.length?<div className="candidate-document-actions">{r.documents.map((d,i)=><button className="document-view-button" key={d.url||i} onClick={()=>viewDocument(d).catch(err=>alert(err.message))}>View Document</button>)}</div>:'—',actions:<select className="candidate-action-select" value="" onChange={e=>setCandidateAction(r,e.target.value)}><option value="">Actions</option><option value="Approved">Approve</option><option value="Rejected">Reject</option><option value="Correction Required">Request Correction</option><option value="Disqualified">Disqualify</option></select>}))} /></section>
+    <section className="panel"><DataTable columns={['applicationId','name','membershipId','position','status','documents','actions']} rows={rows.map(r=>({...r,applicationId:safeText(r.applicationId)||'—',status:<span className={`badge ${statusClass(r.status)}`}>{safeText(r.status)}</span>,documents:Array.isArray(r.documents)&&r.documents.length?<div className="candidate-document-actions">{r.documents.map((d,i)=><button className="document-view-button" key={d.url||i} onClick={()=>viewDocument(d).catch(err=>alert(err.message))}>View Document</button>)}</div>:'—',actions:<select className="candidate-action-select" value="" onChange={e=>setCandidateAction(r,e.target.value)}><option value="">Actions</option><option value="Approved">Approve</option><option value="Rejected">Reject</option><option value="Correction Required">Request Correction</option><option value="Disqualified">Disqualify</option><option value="Delete">Delete Candidate</option></select>}))} /></section>
     {open&&<Modal title="Candidate Nomination" onClose={()=>setOpen(false)}><form className="form-grid" onSubmit={submit}>
       <label>Candidate full name<input value={form.name} onChange={e=>setForm({...form,name:e.target.value})} required/></label>
       <label>Membership ID<input value={form.membershipId} onChange={e=>setForm({...form,membershipId:e.target.value})} required/></label>
@@ -266,10 +279,37 @@ function Candidates() {
 }
 
 function Positions() {
-  const [rows,setRows]=useState([]),[open,setOpen]=useState(false),[name,setName]=useState('');
-  const load=()=>api('/api/positions').then(data=>setRows(Array.isArray(data)?data:[])).catch(()=>setRows([])); useEffect(() => { load(); }, []);
-  const submit=e=>{e.preventDefault();api('/api/positions',{method:'POST',body:JSON.stringify({name,order:rows.length+1})}).then(()=>{setOpen(false);setName('');load()})};
-  return <><PageHeader title="Position Management" subtitle="Configure electoral positions and display order" action={<button className="primary" onClick={()=>setOpen(true)}><Plus/> Add Position</button>}/><section className="panel"><DataTable columns={['order','name','selection','status']} rows={rows.map(r=>({order:r.order,name:r.name,selection:r.selection,status:<span className="badge approved">{r.status}</span>}))}/></section>{open&&<Modal title="Create Position" onClose={()=>setOpen(false)}><form className="form-grid" onSubmit={submit}><label className="span-2">Position title<input value={name} onChange={e=>setName(e.target.value)} required/></label><div className="form-actions"><button type="button" className="secondary" onClick={()=>setOpen(false)}>Cancel</button><button className="primary">Create Position</button></div></form></Modal>}</>;
+  const [rows,setRows]=useState([]);
+  const [open,setOpen]=useState(false);
+  const [editingId,setEditingId]=useState(null);
+  const [form,setForm]=useState({name:'',order:1,selection:'One candidate',status:'Active'});
+  const load=()=>api('/api/positions').then(data=>setRows(Array.isArray(data)?data:[])).catch(()=>setRows([]));
+  useEffect(() => { load(); }, []);
+  const closeModal=()=>{setOpen(false);setEditingId(null);setForm({name:'',order:rows.length+1,selection:'One candidate',status:'Active'});};
+  const edit=row=>{setEditingId(row.id);setForm({name:row.name,order:row.order,selection:row.selection,status:row.status});setOpen(true);};
+  const submit=async e=>{
+    e.preventDefault();
+    try {
+      await api(editingId?`/api/positions/${editingId}`:'/api/positions',{
+        method:editingId?'PUT':'POST',
+        body:JSON.stringify({...form,order:Number(form.order)}),
+      });
+      closeModal();
+      await load();
+    } catch(error) {
+      alert(error.message);
+    }
+  };
+  const remove=async row=>{
+    if(!window.confirm(`Delete the position "${safeText(row.name)}"?`))return;
+    try {
+      await api(`/api/positions/${row.id}`,{method:'DELETE'});
+      await load();
+    } catch(error) {
+      alert(error.message);
+    }
+  };
+  return <><PageHeader title="Position Management" subtitle="Configure electoral positions and display order" action={<button className="primary" onClick={()=>{setForm({name:'',order:rows.length+1,selection:'One candidate',status:'Active'});setEditingId(null);setOpen(true);}}><Plus/> Add Position</button>}/><section className="panel"><DataTable columns={['order','name','selection','status','actions']} rows={rows.map(r=>({id:r.id,order:r.order,name:r.name,selection:r.selection,status:<span className={`badge ${statusClass(r.status)}`}>{r.status}</span>,actions:<div className="row-actions"><button onClick={()=>edit(r)}>Edit</button><button className="reject-button" onClick={()=>remove(r)}>Delete</button></div>}))}/></section>{open&&<Modal title={editingId?'Edit Position':'Create Position'} onClose={closeModal}><form className="form-grid" onSubmit={submit}><label className="span-2">Position title<input value={form.name} onChange={e=>setForm({...form,name:e.target.value})} required/></label><label>Display order<input type="number" min="1" value={form.order} onChange={e=>setForm({...form,order:e.target.value})} required/></label><label>Candidate selection<select value={form.selection} onChange={e=>setForm({...form,selection:e.target.value})}><option>One candidate</option><option>Multiple candidates</option></select></label><label>Status<select value={form.status} onChange={e=>setForm({...form,status:e.target.value})}><option>Active</option><option>Inactive</option></select></label><div className="form-actions"><button type="button" className="secondary" onClick={closeModal}>Cancel</button><button className="primary">{editingId?'Save Changes':'Create Position'}</button></div></form></Modal>}</>;
 }
 
 function Elections() {
@@ -278,6 +318,7 @@ function Elections() {
   const [scheduleForms,setScheduleForms]=useState({registration:{},candidate:{},election:{}});
   const [scheduleFeedback,setScheduleFeedback]=useState({});
   const [scheduleSaving,setScheduleSaving]=useState({});
+  const [scheduleEditing,setScheduleEditing]=useState({});
   const [scheduleLoadError,setScheduleLoadError]=useState('');
   const load=()=>api('/api/elections').then(data=>setRows(Array.isArray(data)?data:[])).catch(()=>setRows([]));useEffect(() => { load(); }, []);
   useEffect(()=>{api('/api/election-schedules').then(data=>{if(data&&typeof data==='object'){setSchedules(data);setScheduleForms({registration:data.registration||{},candidate:data.candidate||{},election:data.election||{}});setScheduleLoadError('');}}).catch(error=>setScheduleLoadError(error.message))},[]);
@@ -292,6 +333,7 @@ function Elections() {
       const data=await api(`/api/election-schedules/${stage}`,{method:'PUT',body:JSON.stringify(scheduleForms[stage]||{})});
       setSchedules(current=>({...current,[stage]:data}));
       setScheduleForms(current=>({...current,[stage]:data}));
+      setScheduleEditing(current=>({...current,[stage]:false}));
       const label=stage==='registration'?'Member registration':stage==='candidate'?'Candidate registration':'Election preparation';
       const message=data.status==='Scheduled'&&data.openDate
         ? `${label} schedule saved. It will open ${data.openDate} at ${data.openTime||'00:00'} (${data.timezone==='Africa/Kigali'?'Rwanda time (Africa/Kigali)':data.timezone||'Rwanda time (Africa/Kigali)'}).`
@@ -303,21 +345,58 @@ function Elections() {
       setScheduleSaving(current=>({...current,[stage]:false}));
     }
   };
+  const scheduleAction=async(stage,action)=>{
+    if(action==='reschedule'){
+      setScheduleEditing(current=>({...current,[stage]:true}));
+      setScheduleFeedback(current=>({...current,[stage]:{message:'Edit the schedule above, then save the new dates and times.'}}));
+      return;
+    }
+    const verb=action==='cancel'?'Cancel':action==='delete'?'Delete':'';
+    if(verb&&!window.confirm(`${verb} the ${stage==='registration'?'member registration':stage==='candidate'?'candidate registration':'election preparation'} schedule?`))return;
+    setScheduleFeedback(current=>({...current,[stage]:null}));
+    try {
+      const data=await api(action==='cancel'?`/api/election-schedules/${stage}/cancel`:`/api/election-schedules/${stage}`,{method:action==='cancel'?'PATCH':'DELETE'});
+      setSchedules(current=>({...current,[stage]:data}));
+      setScheduleForms(current=>({...current,[stage]:data}));
+      setScheduleEditing(current=>({...current,[stage]:action==='reschedule'}));
+      setScheduleFeedback(current=>({...current,[stage]:{message:action==='cancel'?'Schedule cancelled.':action==='delete'?'Schedule deleted.':'Edit the schedule above, then save the new dates and times.'}}));
+    } catch(error) {
+      setScheduleFeedback(current=>({...current,[stage]:{error:error.message}}));
+    }
+  };
   const submit=e=>{e.preventDefault();api('/api/elections',{method:'POST',body:JSON.stringify(form)}).then(()=>{setOpen(false);load()})};
   const changeStatus=(e,status)=>api(`/api/elections/${e.id}`,{method:'PUT',body:JSON.stringify({status})}).then(load);
+  const hasSavedSchedule=stage=>stage==='election'
+    ? Boolean(scheduleForms[stage]?.openDate||scheduleForms[stage]?.closeDate||(schedules?.[stage]?.status&&schedules[stage].status!=='Draft'))
+    : Boolean(scheduleForms[stage]?.openDate&&scheduleForms[stage]?.closeDate);
   const scheduleCard=(stage,title)=>{
     const current=scheduleForms[stage]||{};
     const feedback=scheduleFeedback[stage];
     return <section className="panel schedule-card" key={stage}><div className="panel-title"><h3>{title}</h3><span className={`badge ${statusClass(schedules?.[stage]?.status)}`}>{safeText(schedules?.[stage]?.status||'Draft')}</span></div>
       <p className="schedule-timezone">Schedule times use {safeText(current.timezone==='Africa/Kigali'?'Rwanda time (Africa/Kigali)':current.timezone||'Rwanda time (Africa/Kigali)')}.</p>
       {feedback&&<div className={feedback.error?'alert error':'status-result'} role={feedback.error?'alert':'status'}>{feedback.error||feedback.message}</div>}
-      <div className="form-grid schedule-grid">{stage!=='election'&&<><label>Opening date<input type="date" value={current.openDate||''} onChange={e=>changeSchedule(stage,'openDate',e.target.value)}/></label><label>Opening time<input type="time" value={current.openTime||''} onChange={e=>changeSchedule(stage,'openTime',e.target.value)}/></label><label>Closing date<input type="date" value={current.closeDate||''} onChange={e=>changeSchedule(stage,'closeDate',e.target.value)}/></label><label>Closing time<input type="time" value={current.closeTime||''} onChange={e=>changeSchedule(stage,'closeTime',e.target.value)}/></label></>}{stage==='election'&&<><label className="span-2">Election name<input value={current.name||''} onChange={e=>changeSchedule(stage,'name',e.target.value)}/></label><label>Opening date<input type="date" value={current.openDate||''} onChange={e=>changeSchedule(stage,'openDate',e.target.value)}/></label><label>Opening time<input type="time" value={current.openTime||''} onChange={e=>changeSchedule(stage,'openTime',e.target.value)}/></label><label>Closing date<input type="date" value={current.closeDate||''} onChange={e=>changeSchedule(stage,'closeDate',e.target.value)}/></label><label>Closing time<input type="time" value={current.closeTime||''} onChange={e=>changeSchedule(stage,'closeTime',e.target.value)}/></label></>}<div className="form-actions"><button type="button" className="primary" onClick={()=>saveSchedule(stage)} disabled={scheduleSaving[stage]}>{scheduleSaving[stage]?'Saving...':'Save Schedule'}</button></div></div></section>;
+      <div className="form-grid schedule-grid">{stage==='election'&&<label className="span-2">Election name<input value={current.name||''} onChange={e=>changeSchedule(stage,'name',e.target.value)}/></label>}<label>Opening date<input type="date" value={current.openDate||''} onChange={e=>changeSchedule(stage,'openDate',e.target.value)}/></label><label>Opening time<input type="time" value={current.openTime||''} onChange={e=>changeSchedule(stage,'openTime',e.target.value)}/></label><label>Closing date<input type="date" value={current.closeDate||''} onChange={e=>changeSchedule(stage,'closeDate',e.target.value)}/></label><label>Closing time<input type="time" value={current.closeTime||''} onChange={e=>changeSchedule(stage,'closeTime',e.target.value)}/></label><div className="form-actions"><button type="button" className="primary" onClick={()=>saveSchedule(stage)} disabled={scheduleSaving[stage]}>{scheduleSaving[stage]?'Saving...':scheduleEditing[stage]?'Update Schedule':'Save Schedule'}</button></div></div>
+    </section>;
+  };
+  const scheduleRecord=(stage,title)=>{
+    if(!hasSavedSchedule(stage))return null;
+    const current=scheduleForms[stage]||{};
+    return <section className="panel schedule-record" key={`${stage}-record`}><div className="panel-title"><h3>{title} RECORD</h3></div><DataTable columns={['status','opening','closing','timezone','actions']} rows={[{
+      status:<span className={`badge ${statusClass(schedules?.[stage]?.status)}`}>{safeText(schedules?.[stage]?.status)}</span>,
+      opening:`${safeText(current.openDate)} ${safeText(current.openTime)}`,
+      closing:`${safeText(current.closeDate)} ${safeText(current.closeTime)}`,
+      timezone:safeText(current.timezone==='Africa/Kigali'?'Rwanda time (Africa/Kigali)':current.timezone),
+      actions:<div className="row-actions schedule-actions">{schedules?.[stage]?.status!=='Cancelled'&&<button className="schedule-cancel-button" onClick={()=>scheduleAction(stage,'cancel')}>Cancel</button>}<button onClick={()=>scheduleAction(stage,'reschedule')}>Reschedule</button><button className="reject-button" onClick={()=>scheduleAction(stage,'delete')}>Delete</button></div>,
+    }]}/></section>;
   };
   return <><PageHeader title="Election Management" subtitle="Sequential election schedules and election records" action={<button className="primary" onClick={()=>setOpen(true)}><Plus/> Create Election</button>}/>
     {scheduleLoadError&&<div className="alert error">{scheduleLoadError}</div>}
     {scheduleCard('registration','MEMBER REGISTRATION SCHEDULE')}
+    {scheduleRecord('registration','MEMBER REGISTRATION SCHEDULE')}
     {scheduleCard('candidate','CANDIDATE REGISTRATION SCHEDULE')}
+    {scheduleRecord('candidate','CANDIDATE REGISTRATION SCHEDULE')}
     {scheduleCard('election','ELECTION PREPARATION AND SCHEDULE')}
+    {scheduleRecord('election','ELECTION PREPARATION AND SCHEDULE')}
     <section className="panel"><div className="panel-title"><h3>ELECTION RECORDS</h3></div><DataTable columns={['name','status','startDate','endDate','actions']} rows={rows.map(r=>({...r,status:<span className={`status ${statusClass(r.status)}`}>{safeText(r.status)}</span>,actions:<div className="row-actions">{r.status==='Draft'&&<button onClick={()=>changeStatus(r,'Upcoming')}>Activate</button>}{r.status==='Upcoming'&&<button onClick={()=>changeStatus(r,'Open')}>Open Voting</button>}{r.status==='Open'&&<button onClick={()=>changeStatus(r,'Closed')}>Close Voting</button>}{r.status==='Closed'&&<button onClick={()=>api(`/api/elections/${r.id}/certify`,{method:'POST'}).then(load)}>Certify</button>}{r.status==='Certified'&&<button onClick={()=>api(`/api/elections/${r.id}/publish`,{method:'POST'}).then(load)}>Publish</button>}</div>}))}/></section>{open&&<Modal title="Create Election" onClose={()=>setOpen(false)}><form className="form-grid" onSubmit={submit}><label className="span-2">Election name<input value={form.name} onChange={e=>setForm({...form,name:e.target.value})} required/></label><label>Start date & time<input type="datetime-local" value={form.startDate} onChange={e=>setForm({...form,startDate:e.target.value})} required/></label><label>Closing date & time<input type="datetime-local" value={form.endDate} onChange={e=>setForm({...form,endDate:e.target.value})} required/></label><div className="form-actions"><button type="button" className="secondary" onClick={()=>setOpen(false)}>Cancel</button><button className="primary">Create Election</button></div></form></Modal>}</>;
 }
 
@@ -475,6 +554,16 @@ function PublicCandidateApplication() {
   const [error,setError]=useState('');
   const [submitting,setSubmitting]=useState(false);
   const [result,setResult]=useState(null);
+  const [candidateRegistrationOpen,setCandidateRegistrationOpen]=useState(null);
+  useEffect(()=>{
+    let active=true;
+    const refresh=()=>api('/api/public/timetable')
+      .then(data=>{if(active)setCandidateRegistrationOpen(Boolean(data.candidateRegistrationOpen))})
+      .catch(()=>{if(active)setCandidateRegistrationOpen(false)});
+    refresh();
+    const timer=setInterval(refresh,30000);
+    return ()=>{active=false;clearInterval(timer)};
+  },[]);
   const verify=async e=>{
     e.preventDefault();
     setError('');
@@ -508,10 +597,10 @@ function PublicCandidateApplication() {
     }
   };
   return <><PublicBrand/><main className="public-page"><PageHeader title="Candidate Registration" subtitle="Verify your approved membership before applying"/><section className="panel">
-    {result?<div className="success-state"><CheckCircle2/><h2>Candidate application submitted</h2><p>Application ID</p><b>{result.applicationId}</b><p>Status: {result.status}</p><a className="primary" href="/public/candidate-status">Track Application</a></div>:<>
+    {candidateRegistrationOpen===null?<div className="empty-state"><Clock3/><h3>Checking candidate registration schedule...</h3></div>:!candidateRegistrationOpen?<div className="empty-state"><Clock3/><h3>Candidate registration is not yet open</h3><p>Visit the Election Timetable for the scheduled opening time.</p><a className="primary" href="/public/timetable">Visit Election Timetable</a></div>:result?<div className="success-state"><CheckCircle2/><h2>Candidate application submitted</h2><p>Application ID</p><b>{result.applicationId}</b><p>Status: {result.status}</p><a className="primary" href="/public/candidate-status">Track Application</a></div>:<>
       {error&&<div className="alert error">{error}</div>}
       {!verification?<form className="form-grid" onSubmit={verify}>
-        <p className="span-2">Candidate applications are available only during dates scheduled by the administrator. Verify the email, Membership ID, and date of birth on your approved member registration.</p>
+        <p className="span-2">Candidate registration is open. Verify the email, Membership ID, and date of birth on your approved member registration.</p>
         <label>Membership ID<input required value={identity.membershipId} onChange={e=>setIdentity({...identity,membershipId:e.target.value})}/></label>
         <label>Email address<input required type="email" value={identity.email} onChange={e=>setIdentity({...identity,email:e.target.value})}/></label>
         <label>Date of birth<input required type="date" value={identity.dateOfBirth} onChange={e=>setIdentity({...identity,dateOfBirth:e.target.value})}/></label>
