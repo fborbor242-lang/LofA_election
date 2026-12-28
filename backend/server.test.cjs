@@ -285,8 +285,11 @@ test('health and public candidates endpoints work', async t => {
   candidateApplicationForm.set('positionId', '2');
   candidateApplicationForm.set('biography', 'A verified candidate biography.');
   candidateApplicationForm.set('manifesto', 'A verified candidate manifesto.');
+  candidateApplicationForm.set('partyName', 'Community Unity Party');
   candidateApplicationForm.set('declaration', 'true');
   candidateApplicationForm.set('documents', new Blob(['Durable candidate supporting document'], { type: 'application/pdf' }), 'supporting-document.pdf');
+  candidateApplicationForm.set('partyLogo', new Blob(['party logo image'], { type: 'image/png' }), 'party-logo.png');
+  candidateApplicationForm.set('candidatePhoto', new Blob(['candidate photo image'], { type: 'image/jpeg' }), 'candidate-photo.jpg');
   const candidateApplication = await request('/api/public/candidate-applications', {
     method: 'POST',
     token: candidateVerificationBody.token,
@@ -299,6 +302,9 @@ test('health and public candidates endpoints work', async t => {
   const candidatesWithDocument = await request('/api/candidates', { token: loginBody.token }).then(response => response.json());
   const savedDocument = candidatesWithDocument.find(candidate => candidate.applicationId === candidateApplicationBody.applicationId).documents[0];
   assert.equal(Object.hasOwn(savedDocument, 'data'), false);
+  assert.equal(Object.hasOwn(candidatesWithDocument.find(candidate => candidate.applicationId === candidateApplicationBody.applicationId).partyLogo, 'data'), false);
+  assert.equal((await request('/api/public/candidates').then(response => response.json()))
+    .flatMap(position => position.candidates).some(candidate => candidate.id === candidatesWithDocument.find(item => item.applicationId === candidateApplicationBody.applicationId).id), false);
   const downloadedDocument = await request(savedDocument.url, { token: loginBody.token });
   assert.equal(downloadedDocument.status, 200);
   assert.equal(await downloadedDocument.text(), 'Durable candidate supporting document');
@@ -317,6 +323,23 @@ test('health and public candidates endpoints work', async t => {
     body: { status: 'Approved' },
   });
   assert.equal(approveCandidate.status, 200);
+  const savedCandidate = await approveCandidate.json();
+  assert.equal(savedCandidate.partyName, 'Community Unity Party');
+  assert.equal(Object.hasOwn(savedCandidate.partyLogo, 'data'), false);
+  assert.equal(Object.hasOwn(savedCandidate.candidatePhoto, 'data'), false);
+  const publicCandidate = (await request('/api/public/candidates').then(response => response.json()))
+    .flatMap(position => position.candidates)
+    .find(candidate => candidate.id === savedCandidate.id);
+  assert.equal(publicCandidate.partyName, 'Community Unity Party');
+  assert.equal(Object.hasOwn(publicCandidate, 'email'), false);
+  const publicPhoto = await request(publicCandidate.candidatePhotoUrl);
+  assert.equal(publicPhoto.status, 200);
+  assert.equal(publicPhoto.headers.get('content-type'), 'image/jpeg');
+  assert.equal(await publicPhoto.text(), 'candidate photo image');
+  const publicLogo = await request(publicCandidate.partyLogoUrl);
+  assert.equal(publicLogo.status, 200);
+  assert.equal(publicLogo.headers.get('content-type'), 'image/png');
+  assert.equal(await publicLogo.text(), 'party logo image');
 
   const administratorCandidate = new FormData();
   administratorCandidate.set('name', 'Secretary Candidate');
@@ -485,9 +508,50 @@ test('health and public candidates endpoints work', async t => {
   const unpublishedElectionBody = await unpublishedElection.json();
   assert.equal(unpublishedElectionBody.published, false);
   assert.equal(unpublishedElectionBody.status, 'Certified');
+  const republishedElection = await request(`/api/elections/${publishedElection.id}/publish`, {
+    method: 'POST',
+    token: loginBody.token,
+  });
+  assert.equal(republishedElection.status, 200);
+  assert.equal((await republishedElection.json()).published, true);
   assert.equal((await request(`/api/elections/${publishedElection.id}`, {
     method: 'DELETE',
     token: loginBody.token,
   })).status, 409);
+
+  const memberReport = await request('/api/reports/member-registration/export?format=csv', { token: loginBody.token });
+  assert.equal(memberReport.status, 200);
+  assert.match(memberReport.headers.get('content-type'), /text\/csv/);
+  assert.match(await memberReport.text(), /Verified Test Member/);
+  const candidateReport = await request('/api/reports/approved-candidates/export?format=csv', { token: loginBody.token });
+  assert.equal(candidateReport.status, 200);
+  assert.match(await candidateReport.text(), /Community Unity Party/);
+  const printableReport = await request('/api/reports/voter-turnout/export?format=pdf', { token: loginBody.token });
+  assert.equal(printableReport.status, 200);
+  assert.match(printableReport.headers.get('content-type'), /text\/html/);
+  assert.match(await printableReport.text(), /Voter turnout/);
+  assert.equal((await request('/api/reports/not-a-report/export?format=csv', { token: loginBody.token })).status, 404);
+  for (const type of [
+    'member-registration',
+    'approved-candidates',
+    'election-participation',
+    'live-election',
+    'final-election-results',
+    'candidate-performance',
+    'position-by-position-results',
+    'voter-turnout',
+    'election-audit',
+  ]) {
+    const report = await request(`/api/reports/${type}`, { token: loginBody.token });
+    assert.equal(report.status, 200, `${type} report data`);
+    const reportData = await report.json();
+    assert.ok(reportData.columns.length, `${type} report columns`);
+    const csv = await request(`/api/reports/${type}/export?format=excel`, { token: loginBody.token });
+    assert.equal(csv.status, 200, `${type} Excel export`);
+    assert.match(csv.headers.get('content-type'), /text\/csv/);
+    const pdf = await request(`/api/reports/${type}/export?format=pdf`, { token: loginBody.token });
+    assert.equal(pdf.status, 200, `${type} printable export`);
+    assert.match(pdf.headers.get('content-type'), /text\/html/);
+  }
 });
 

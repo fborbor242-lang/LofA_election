@@ -209,8 +209,9 @@ function Members() {
 
 function Candidates() {
   const [rows,setRows]=useState([]), [positions,setPositions]=useState([]), [open,setOpen]=useState(false);
-  const [form,setForm]=useState({name:'',membershipId:'',positionId:'',phone:'',email:'',biography:'',manifesto:''});
+  const [form,setForm]=useState({name:'',membershipId:'',positionId:'',phone:'',email:'',partyName:'',biography:'',manifesto:''});
   const [documents,setDocuments]=useState([]);
+  const [partyLogo,setPartyLogo]=useState(null), [candidatePhoto,setCandidatePhoto]=useState(null);
   const [declaration,setDeclaration]=useState(false);
   const load=()=>Promise.all([api('/api/candidates'),api('/api/positions')]).then(([c,p])=>{setRows(Array.isArray(c)?c:[]);setPositions(Array.isArray(p)?p:[])}).catch(()=>{setRows([]);setPositions([])});
   useEffect(() => { load(); }, []);
@@ -220,7 +221,9 @@ function Candidates() {
     const body=new FormData();
     Object.entries({...form,positionId:Number(form.positionId),declaration:'true'}).forEach(([key,value])=>body.append(key,String(value)));
     Array.from(documents).forEach(file=>body.append('documents',file));
-    api('/api/candidates',{method:'POST',body,headers:{}}).then(()=>{setOpen(false);setDocuments([]);setDeclaration(false);load()}).catch(err=>alert(err.message));
+    if(partyLogo)body.append('partyLogo',partyLogo);
+    if(candidatePhoto)body.append('candidatePhoto',candidatePhoto);
+    api('/api/candidates',{method:'POST',body,headers:{}}).then(()=>{setOpen(false);setDocuments([]);setPartyLogo(null);setCandidatePhoto(null);setDeclaration(false);load()}).catch(err=>alert(err.message));
   };
   const setCandidateAction=(row,action)=>{
     if(!action)return;
@@ -262,13 +265,16 @@ function Candidates() {
   };
   return <>
     <PageHeader title="Candidate Registration" subtitle="Nominate and approve candidates" action={<button className="primary" onClick={()=>setOpen(true)}><Plus/> Add Candidate</button>} />
-    <section className="panel"><DataTable columns={['applicationId','name','membershipId','position','status','documents','actions']} rows={rows.map(r=>({...r,applicationId:safeText(r.applicationId)||'—',status:<span className={`badge ${statusClass(r.status)}`}>{safeText(r.status)}</span>,documents:Array.isArray(r.documents)&&r.documents.length?<div className="candidate-document-actions">{r.documents.map((d,i)=><button className="document-view-button" key={d.url||i} onClick={()=>viewDocument(d).catch(err=>alert(err.message))}>View Document</button>)}</div>:'—',actions:<select className="candidate-action-select" value="" onChange={e=>setCandidateAction(r,e.target.value)}><option value="">Actions</option><option value="Approved">Approve</option><option value="Rejected">Reject</option><option value="Correction Required">Request Correction</option><option value="Disqualified">Disqualify</option><option value="Delete">Delete Candidate</option></select>}))} /></section>
+    <section className="panel"><DataTable columns={['applicationId','name','membershipId','position','partyName','partyLogo','candidatePhoto','status','documents','actions']} rows={rows.map(r=>({...r,applicationId:safeText(r.applicationId)||'—',partyName:safeText(r.partyName)||'—',partyLogo:r.partyLogo?<button className="document-view-button" onClick={()=>viewDocument(r.partyLogo).catch(err=>alert(err.message))}>View logo</button>:'—',candidatePhoto:r.candidatePhoto?<button className="document-view-button" onClick={()=>viewDocument(r.candidatePhoto).catch(err=>alert(err.message))}>View photo</button>:'—',status:<span className={`badge ${statusClass(r.status)}`}>{safeText(r.status)}</span>,documents:Array.isArray(r.documents)&&r.documents.length?<div className="candidate-document-actions">{r.documents.map((d,i)=><button className="document-view-button" key={d.url||i} onClick={()=>viewDocument(d).catch(err=>alert(err.message))}>View Document</button>)}</div>:'—',actions:<select className="candidate-action-select" value="" onChange={e=>setCandidateAction(r,e.target.value)}><option value="">Actions</option><option value="Approved">Approve</option><option value="Rejected">Reject</option><option value="Correction Required">Request Correction</option><option value="Disqualified">Disqualify</option><option value="Delete">Delete Candidate</option></select>}))} /></section>
     {open&&<Modal title="Candidate Nomination" onClose={()=>setOpen(false)}><form className="form-grid" onSubmit={submit}>
       <label>Candidate full name<input value={form.name} onChange={e=>setForm({...form,name:e.target.value})} required/></label>
       <label>Membership ID<input value={form.membershipId} onChange={e=>setForm({...form,membershipId:e.target.value})} required/></label>
       <label>Position<select value={form.positionId} onChange={e=>setForm({...form,positionId:e.target.value})} required><option value="">Select position</option>{positions.map(p=><option value={p?.id} key={p?.id}>{safeText(p?.name)}</option>)}</select></label>
       <label>Phone<input value={form.phone} onChange={e=>setForm({...form,phone:e.target.value})}/></label>
       <label>Email<input type="email" value={form.email} onChange={e=>setForm({...form,email:e.target.value})}/></label>
+      <label>Party name<input value={form.partyName} onChange={e=>setForm({...form,partyName:e.target.value})}/></label>
+      <label>Party logo (JPG/PNG)<input type="file" accept=".jpg,.jpeg,.png,image/jpeg,image/png" onChange={e=>setPartyLogo(e.target.files?.[0]||null)}/></label>
+      <label>Candidate photo (JPG/PNG)<input type="file" accept=".jpg,.jpeg,.png,image/jpeg,image/png" onChange={e=>setCandidatePhoto(e.target.files?.[0]||null)}/></label>
       <label className="span-2">Biography<textarea value={form.biography} onChange={e=>setForm({...form,biography:e.target.value})}/></label>
       <label className="span-2">Manifesto<textarea value={form.manifesto} onChange={e=>setForm({...form,manifesto:e.target.value})}/></label>
       <label className="span-2">Supporting documents <input type="file" accept=".pdf,.jpg,.jpeg,.png" multiple onChange={e=>setDocuments(e.target.files)} /></label>
@@ -368,6 +374,7 @@ function Elections() {
   const changeStatus=(e,status)=>api(`/api/elections/${e.id}`,{method:'PUT',body:JSON.stringify({status})}).then(load);
   const electionAction=async(election,action)=>{
     const prompts={
+      publish:`Publish final results for "${safeText(election.name)}"?`,
       unpublish:`Unpublish final results for "${safeText(election.name)}"?`,
       duplicate:`Create a draft copy of "${safeText(election.name)}"?`,
       delete:`Delete draft election "${safeText(election.name)}"?`,
@@ -397,6 +404,7 @@ function Elections() {
         return;
       }
       const routes={
+        publish:{path:`/api/elections/${election.id}/publish`,method:'POST'},
         unpublish:{path:`/api/elections/${election.id}/unpublish`,method:'POST'},
         duplicate:{path:`/api/elections/${election.id}/duplicate`,method:'POST'},
         delete:{path:`/api/elections/${election.id}`,method:'DELETE'},
@@ -438,7 +446,7 @@ function Elections() {
     {scheduleRecord('candidate','CANDIDATE REGISTRATION SCHEDULE')}
     {scheduleCard('election','ELECTION PREPARATION AND SCHEDULE')}
     {scheduleRecord('election','ELECTION PREPARATION AND SCHEDULE')}
-    <section className="panel election-record-panel"><PageHeader title="ELECTION RECORDS" subtitle="LOFA STUDENTS ASSOCIATION | OFFICIAL ELECTION RECORDS" className="record-table-heading"/><DataTable columns={['name','status','startDate','endDate','actions']} rows={rows.map(election=>({...election,status:<span className={`status ${statusClass(election.status)}`}>{safeText(election.status)}</span>,actions:<div className="row-actions election-record-actions">{election.status==='Published'&&<button className="schedule-cancel-button" onClick={()=>electionAction(election,'unpublish')}>Unpublish</button>}<button onClick={()=>electionAction(election,'download')}>Download</button><button onClick={()=>electionAction(election,'duplicate')}>Duplicate</button><button className="reject-button" onClick={()=>electionAction(election,'delete')}>Delete</button></div>}))}/></section>{open&&<Modal title="Create Election" onClose={()=>setOpen(false)}><form className="form-grid" onSubmit={submit}><label className="span-2">Election name<input value={form.name} onChange={e=>setForm({...form,name:e.target.value})} required/></label><label>Start date & time<input type="datetime-local" value={form.startDate} onChange={e=>setForm({...form,startDate:e.target.value})} required/></label><label>Closing date & time<input type="datetime-local" value={form.endDate} onChange={e=>setForm({...form,endDate:e.target.value})} required/></label><div className="form-actions"><button type="button" className="secondary" onClick={()=>setOpen(false)}>Cancel</button><button className="primary">Create Election</button></div></form></Modal>}</>;
+    <section className="panel election-record-panel"><PageHeader title="ELECTION RECORDS" subtitle="LOFA STUDENTS ASSOCIATION | OFFICIAL ELECTION RECORDS" className="record-table-heading"/><DataTable columns={['name','status','startDate','endDate','actions']} rows={rows.map(election=>({...election,status:<span className={`status ${statusClass(election.status)}`}>{safeText(election.status)}</span>,actions:<div className="row-actions election-record-actions">{election.published?<button className="schedule-cancel-button" onClick={()=>electionAction(election,'unpublish')}>Unpublish</button>:election.certified&&<button className="primary" onClick={()=>electionAction(election,'publish')}>Publish</button>}<button onClick={()=>electionAction(election,'download')}>Download</button><button onClick={()=>electionAction(election,'duplicate')}>Duplicate</button><button className="reject-button" onClick={()=>electionAction(election,'delete')}>Delete</button></div>}))}/></section>{open&&<Modal title="Create Election" onClose={()=>setOpen(false)}><form className="form-grid" onSubmit={submit}><label className="span-2">Election name<input value={form.name} onChange={e=>setForm({...form,name:e.target.value})} required/></label><label>Start date & time<input type="datetime-local" value={form.startDate} onChange={e=>setForm({...form,startDate:e.target.value})} required/></label><label>Closing date & time<input type="datetime-local" value={form.endDate} onChange={e=>setForm({...form,endDate:e.target.value})} required/></label><div className="form-actions"><button type="button" className="secondary" onClick={()=>setOpen(false)}>Cancel</button><button className="primary">Create Election</button></div></form></Modal>}</>;
 }
 
 function Ballot() {
@@ -452,30 +460,123 @@ function Ballot() {
 
 function Results({ final=false }) {
   const [data,setData]=useState(null),[refresh,setRefresh]=useState(0);
+  const [reportError,setReportError]=useState('');
+  const [reportBusy,setReportBusy]=useState(false);
   useEffect(()=>{api('/api/elections').then(es=>{
     if(!Array.isArray(es)) return;
     const e=es.find(x=>x?.status==='Open'||x?.status==='Closed')||es[0];
     if(e?.id) api(`${final?'/api/results/final':'/api/results/live'}/${e.id}`).then(value=>setData(value&&typeof value==='object'?value:null)).catch(()=>setData(null));
   }).catch(()=>setData(null))},[final,refresh]);
   useEffect(()=>{if(final)return;const socket=io(SOCKET_API||window.location.origin);socket.on('results-update',()=>setRefresh(x=>x+1));return()=>socket.disconnect()},[final]);
+  const exportFinalResults=async format=>{
+    const printWindow=format==='pdf'?window.open('about:blank','_blank'):null;
+    if(format==='pdf'&&!printWindow){setReportError('Allow pop-ups to open the printable final report.');return;}
+    setReportBusy(true);
+    setReportError('');
+    try {
+      const token=localStorage.getItem('lofa-token')||sessionStorage.getItem('lofa-token');
+      const response=await fetch(`${API}/api/reports/final-election-results/export?format=${format}`,{
+        headers:token?{Authorization:`Bearer ${token}`}:{},
+        credentials:'include',
+      });
+      if(!response.ok){
+        let message='Could not generate the final-results report.';
+        try{const result=await response.json();if(result.error)message=result.error;}catch{}
+        throw new Error(message);
+      }
+      if(format==='csv'){
+        const objectUrl=URL.createObjectURL(await response.blob());
+        const link=document.createElement('a');
+        link.href=objectUrl;
+        link.download='final-election-results-report.csv';
+        document.body.appendChild(link);
+        link.click();
+        link.remove();
+        window.setTimeout(()=>URL.revokeObjectURL(objectUrl),60000);
+      } else {
+        printWindow.document.open();
+        printWindow.document.write(await response.text());
+        printWindow.document.close();
+        window.setTimeout(()=>{printWindow.focus();printWindow.print();},300);
+      }
+    } catch(error) {
+      if(printWindow&&!printWindow.closed)printWindow.close();
+      setReportError(error.message);
+    } finally {
+      setReportBusy(false);
+    }
+  };
   if(!data) return <><PageHeader title={final?'Final Results':'Live Results'} subtitle={final?'Certified election results':'Current election tally'} /><section className="panel empty-state"><Trophy/><h3>{final?'Final results are awaiting publication':'Results unavailable'}</h3></section></>;
   const positions=Array.isArray(data.positions)?data.positions:[];
-  return <><PageHeader title={final?'Final Results':'Live Results'} subtitle={safeText(data?.election?.name)} action={final&&<div className="report-actions"><button className="secondary" onClick={()=>window.print()}><Printer/> Print</button><button className="primary" onClick={()=>window.open(`${API}/api/reports/final-results/export?format=pdf`,`_blank`)}><Download/> Download Final Results PDF</button><button className="secondary" onClick={()=>window.open(`${API}/api/reports/final-results/export?format=csv`,`_blank`)}>Excel/CSV</button></div>}/><div className="summary-strip"><div><span>Total eligible voters</span><b>{safeText(data.eligibleVoters)}</b></div><div><span>Ballots submitted</span><b>{safeText(data.ballotsSubmitted)}</b></div><div><span>Voter turnout</span><b>{safeText(data.turnout)}%</b></div></div>
+  return <><PageHeader title={final?'Final Results':'Live Results'} subtitle={safeText(data?.election?.name)} action={final&&<div className="report-actions"><button className="secondary" onClick={()=>window.print()}><Printer/> Print</button><button className="primary" disabled={reportBusy} onClick={()=>exportFinalResults('pdf')}><Download/> PDF / Save</button><button className="secondary" disabled={reportBusy} onClick={()=>exportFinalResults('csv')}>Excel/CSV</button></div>}/>{reportError&&<div className="alert error" role="alert">{reportError}</div>}<div className="summary-strip"><div><span>Total eligible voters</span><b>{safeText(data.eligibleVoters)}</b></div><div><span>Ballots submitted</span><b>{safeText(data.ballotsSubmitted)}</b></div><div><span>Voter turnout</span><b>{safeText(data.turnout)}%</b></div></div>
     {positions.map((p,pi)=>{const candidates=Array.isArray(p?.candidates)?p.candidates:[];const sorted=[...candidates].sort((a,b)=>(Number(b?.votes)||0)-(Number(a?.votes)||0));return <section className="panel result-position" key={p?.id||pi}><div className="result-position-head"><h3>{safeText(p?.name)}</h3><span>{safeText(p?.totalVotes)} valid votes</span></div>{sorted.map((c,i)=><div className="result-row" key={c?.id||i}><div className="rank">{i+1}</div><div className="candidate-avatar small">{safeText(c?.name).split(' ').filter(Boolean).map(x=>x[0]).join('').slice(0,2)||'C'}</div><div className="result-info"><div><b>{safeText(c?.name)}</b>{i===0&&!p?.tied&&<span className="winner">WINNER</span>}{p?.tied&&i===0&&<span className="winner tied">TIED</span>}<strong>{safeText(c?.votes)} votes · {safeText(c?.percentage)}%</strong></div><div className="result-track"><div className={i===0?'winner-bar':i===1?'blue-bar':'orange-bar'} style={{width:`${Number(c?.percentage)||0}%`}}/></div></div></div>)}<div className="margin">{p?.tied?'Tied — committee tie-resolution required':`Winning margin: ${safeText(p?.margin)} vote${Number(p?.margin)===1?'':'s'}`}</div></section>})}</>;
 }
 
 function GenericPage({ name }) {
   const [rows,setRows]=useState([]);
+  const [reportError,setReportError]=useState('');
+  const [reportBusy,setReportBusy]=useState(false);
   useEffect(()=>{
-    if(name==='Settings') {setRows([]);return;}
+    if(name==='Settings'||name==='Reports') {setRows([]);return;}
     api(name==='Audit Logs'?'/api/audit':`/api/reports/${statusClass(name).replaceAll('-','-')}`).then(d=>setRows(Array.isArray(d)?d:(d&&Array.isArray(d.audit)?d.audit:[]))).catch(()=>setRows([]));
   },[name]);
   const titles={Reports:['Election Reports','Generate official PDF, Excel and printed reports'], 'Audit Logs':['Audit Logs','Tamper-evident administrative activity'],Settings:['Settings','Election system configuration']};
-  const generateReport=(format='csv')=>{
-    window.open(`${API}/api/reports/${encodeURIComponent(name)}/export?format=${format}`,'_blank');
+  const reportTypes=[
+    ['member-registration','Member registration'],
+    ['approved-candidates','Approved candidates'],
+    ['election-participation','Election participation'],
+    ['live-election','Live election'],
+    ['final-election-results','Final election results'],
+    ['candidate-performance','Candidate performance'],
+    ['position-by-position-results','Position-by-position results'],
+    ['voter-turnout','Voter turnout'],
+    ['election-audit','Election audit'],
+  ];
+  const generateReport=async(type,format)=>{
+    const printWindow=format==='pdf'||format==='print'?window.open('about:blank','_blank'):null;
+    if((format==='pdf'||format==='print')&&!printWindow){
+      setReportError('Allow pop-ups to open the printable report.');
+      return;
+    }
+    setReportBusy(true);
+    setReportError('');
+    try {
+      const token=localStorage.getItem('lofa-token')||sessionStorage.getItem('lofa-token');
+      const response=await fetch(`${API}/api/reports/${encodeURIComponent(type)}/export?format=${format}`,{
+        headers:token?{Authorization:`Bearer ${token}`}:{},
+        credentials:'include',
+      });
+      if(!response.ok){
+        let message='Could not generate the report.';
+        try{const data=await response.json();if(data.error)message=data.error;}catch{}
+        throw new Error(message);
+      }
+      if(format==='csv'){
+        const blob=await response.blob();
+        const objectUrl=URL.createObjectURL(blob);
+        const link=document.createElement('a');
+        link.href=objectUrl;
+        link.download=`${type}-report.csv`;
+        document.body.appendChild(link);
+        link.click();
+        link.remove();
+        window.setTimeout(()=>URL.revokeObjectURL(objectUrl),60000);
+      } else {
+        const html=await response.text();
+        printWindow.document.open();
+        printWindow.document.write(html);
+        printWindow.document.close();
+        window.setTimeout(()=>{printWindow.focus();printWindow.print();},300);
+      }
+    } catch(error) {
+      if(printWindow&&!printWindow.closed)printWindow.close();
+      setReportError(error.message);
+    } finally {
+      setReportBusy(false);
+    }
   };
-  return <><PageHeader title={titles[name]?.[0]||name} subtitle={titles[name]?.[1]} action={name==='Reports'?<div className="report-actions"><button className="secondary" onClick={()=>generateReport('csv')}>Download Excel/CSV</button><button className="primary" onClick={()=>generateReport('pdf')}>Download PDF/Print</button></div>:null}/><section className="panel">
-    {name==='Reports'?<div className="report-grid">{['Member registration','Approved candidates','Election participation','Live election','Final election results','Candidate performance','Position-by-position results','Voter turnout','Election audit'].map(r=><button key={r}><FileText/><span><b>{r}</b><small>PDF · Excel · Print</small></span><ChevronRight/></button>)}</div>:name==='Settings'?<div className="settings-grid"><label>Association name<input value="LOFA STUDENTS ASSOCIATION" readOnly/></label><label>Live results visibility<select><option>Committee and public</option><option>Committee only</option></select></label><label>Default position selection<select><option>One candidate per position</option><option>Multiple candidates per position</option></select></label><button className="primary">Save Settings</button></div>:<DataTable columns={['time','actor','action','type']} rows={rows}/>}
+  return <><PageHeader title={titles[name]?.[0]||name} subtitle={titles[name]?.[1]}/><section className="panel">
+    {name==='Reports'?<>{reportError&&<div className="alert error" role="alert">{reportError}</div>}<div className="report-grid">{reportTypes.map(([type,title])=><article className="report-card" key={type}><div className="report-card-title"><FileText/><b>{title}</b></div><div className="report-card-actions"><button disabled={reportBusy} onClick={()=>generateReport(type,'pdf')}>PDF</button><button disabled={reportBusy} onClick={()=>generateReport(type,'csv')}>Excel</button><button disabled={reportBusy} onClick={()=>generateReport(type,'print')}>Print</button></div></article>)}</div></>:name==='Settings'?<div className="settings-grid"><label>Association name<input value="LOFA STUDENTS ASSOCIATION" readOnly/></label><label>Live results visibility<select><option>Committee and public</option><option>Committee only</option></select></label><label>Default position selection<select><option>One candidate per position</option><option>Multiple candidates per position</option></select></label><button className="primary">Save Settings</button></div>:<DataTable columns={['time','actor','action','type']} rows={rows}/>}
   </section></>;
 }
 
@@ -529,7 +630,7 @@ function PublicFooter() {
 function PublicCandidates() {
   const [groups,setGroups]=useState([]);
   useEffect(()=>{api('/api/public/candidates').then(data=>setGroups(Array.isArray(data)?data:[])).catch(()=>setGroups([]));},[]);
-  return <><PublicBrand/><main className="public-page"><PageHeader title="Approved Candidates" subtitle="Candidates approved for the current election"/>{groups.map(group=><section className="public-position" key={group.id}><h2>{safeText(group.name)}</h2><div className="public-candidate-grid">{group.candidates.map(candidate=><article className="public-candidate" key={candidate.id}><div className="candidate-avatar">{safeText(candidate.name).split(' ').map(x=>x[0]).join('').slice(0,2)||'C'}</div><h3>{safeText(candidate.name)}</h3><p>{safeText(candidate.biography)||'Candidate information will be updated by the election committee.'}</p><b>{safeText(candidate.manifesto)}</b></article>)}</div></section>)}</main><PublicFooter/></>;
+  return <><PublicBrand/><main className="public-page"><PageHeader title="Approved Candidates" subtitle="Candidates approved for the current election"/>{groups.map(group=><section className="public-position" key={group.id}><h2>{safeText(group.name)}</h2><div className="public-candidate-grid">{group.candidates.map(candidate=><article className="public-candidate" key={candidate.id}>{candidate.candidatePhotoUrl?<img className="public-candidate-photo" src={`${API}${candidate.candidatePhotoUrl}`} alt={`${safeText(candidate.name)} candidate photo`}/>:<div className="candidate-avatar">{safeText(candidate.name).split(' ').map(x=>x[0]).join('').slice(0,2)||'C'}</div>}<h3>{safeText(candidate.name)}</h3>{(candidate.partyName||candidate.partyLogoUrl)&&<div className="candidate-party">{candidate.partyLogoUrl&&<img src={`${API}${candidate.partyLogoUrl}`} alt={`${safeText(candidate.partyName)} party logo`}/>}<span>{safeText(candidate.partyName)}</span></div>}<p>{safeText(candidate.biography)||'Candidate information will be updated by the election committee.'}</p><b>{safeText(candidate.manifesto)}</b></article>)}</div></section>)}</main><PublicFooter/></>;
 }
 
 function PublicTimetable() {
@@ -590,8 +691,9 @@ function PublicRegistration() {
 function PublicCandidateApplication() {
   const [identity,setIdentity]=useState({membershipId:'',email:'',dateOfBirth:''});
   const [verification,setVerification]=useState(null);
-  const [application,setApplication]=useState({positionId:'',biography:'',manifesto:'',declaration:false});
+  const [application,setApplication]=useState({positionId:'',partyName:'',biography:'',manifesto:'',declaration:false});
   const [documents,setDocuments]=useState([]);
+  const [partyLogo,setPartyLogo]=useState(null), [candidatePhoto,setCandidatePhoto]=useState(null);
   const [error,setError]=useState('');
   const [submitting,setSubmitting]=useState(false);
   const [result,setResult]=useState(null);
@@ -624,6 +726,8 @@ function PublicCandidateApplication() {
     const body=new FormData();
     Object.entries({...application,declaration:'true'}).forEach(([key,value])=>body.append(key,String(value)));
     Array.from(documents).forEach(file=>body.append('documents',file));
+    if(partyLogo)body.append('partyLogo',partyLogo);
+    if(candidatePhoto)body.append('candidatePhoto',candidatePhoto);
     try {
       const data=await api('/api/public/candidate-applications',{
         method:'POST',
@@ -649,6 +753,9 @@ function PublicCandidateApplication() {
       </form>:<form className="form-grid" onSubmit={submit}>
         <div className="span-2 status-result">Verified member: <b>{safeText(verification.member.name)}</b> · {safeText(verification.member.membershipId)}</div>
         <label className="span-2">Position<select required value={application.positionId} onChange={e=>setApplication({...application,positionId:e.target.value})}><option value="">Select position</option>{verification.positions.map(position=><option value={position.id} key={position.id}>{safeText(position.name)}</option>)}</select></label>
+        <label>Party name<input value={application.partyName} onChange={e=>setApplication({...application,partyName:e.target.value})}/></label>
+        <label>Party logo (JPG/PNG)<input type="file" accept=".jpg,.jpeg,.png,image/jpeg,image/png" onChange={e=>setPartyLogo(e.target.files?.[0]||null)}/></label>
+        <label>Candidate photo (JPG/PNG)<input type="file" accept=".jpg,.jpeg,.png,image/jpeg,image/png" onChange={e=>setCandidatePhoto(e.target.files?.[0]||null)}/></label>
         <label className="span-2">Biography<textarea required value={application.biography} onChange={e=>setApplication({...application,biography:e.target.value})}/></label>
         <label className="span-2">Manifesto<textarea required value={application.manifesto} onChange={e=>setApplication({...application,manifesto:e.target.value})}/></label>
         <label className="span-2">Supporting documents<input type="file" accept=".pdf,.jpg,.jpeg,.png" multiple onChange={e=>setDocuments(e.target.files)}/></label>

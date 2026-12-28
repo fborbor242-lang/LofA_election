@@ -25,15 +25,20 @@ const uploadDir = path.join(__dirname, 'uploads');
 if (!fs.existsSync(uploadDir)) fs.mkdirSync(uploadDir, { recursive: true });
 const candidateUpload = multer({
   storage: multer.memoryStorage(),
-  limits: { fileSize: 5 * 1024 * 1024, files: 5 },
+  limits: { fileSize: 5 * 1024 * 1024, files: 7 },
   fileFilter: (_req, file, cb) => {
-    const allowed = ['.pdf', '.jpg', '.jpeg', '.png'];
-    cb(allowed.includes(path.extname(file.originalname).toLowerCase()) ? null : new Error('Only PDF, JPG and PNG documents are allowed'), allowed.includes(path.extname(file.originalname).toLowerCase()));
+    const imageOnly = ['partyLogo', 'candidatePhoto'].includes(file.fieldname);
+    const allowed = imageOnly ? ['.jpg', '.jpeg', '.png'] : ['.pdf', '.jpg', '.jpeg', '.png'];
+    if (!allowed.includes(path.extname(file.originalname).toLowerCase())) {
+      return cb(new Error(imageOnly ? 'Party logos and candidate photos must be JPG or PNG images.' : 'Only PDF, JPG and PNG documents are allowed'));
+    }
+    cb(null, true);
   }
 });
 app.get('/api/candidates/:id/documents/:documentId', auth(['admin', 'superadmin']), (req, res) => {
   const candidate = state.candidates.find(item => item.id === Number(req.params.id));
-  const document = candidate?.documents?.find(item => item.id === req.params.documentId);
+  const document = candidate?.documents?.find(item => item.id === req.params.documentId) ||
+    [candidate?.partyLogo, candidate?.candidatePhoto].find(item => item?.id === req.params.documentId);
   if (!document?.data) return res.status(404).json({ error: 'Supporting document not found. Older uploaded files may no longer be available.' });
   const contents = Buffer.from(document.data, 'base64');
   res.set({
@@ -206,8 +211,25 @@ const state = {
 const nextMemberId = () => state.members.reduce((maxId, member) => Math.max(maxId, Number(member.id) || 0), 0) + 1;
 const nextCandidateId = () => state.candidates.reduce((maxId, candidate) => Math.max(maxId, Number(candidate.id) || 0), 0) + 1;
 const nextElectionId = () => state.elections.reduce((maxId, election) => Math.max(maxId, Number(election.id) || 0), 0) + 1;
+const candidateUploadFields = candidateUpload.fields([
+  { name: 'documents', maxCount: 5 },
+  { name: 'partyLogo', maxCount: 1 },
+  { name: 'candidatePhoto', maxCount: 1 },
+]);
+const candidateFileRecord = (file, candidateId) => {
+  const id = crypto.randomUUID();
+  return {
+    id,
+    name: file.originalname,
+    type: file.mimetype,
+    data: file.buffer.toString('base64'),
+    url: `/api/candidates/${candidateId}/documents/${id}`,
+  };
+};
 const candidateWithoutDocumentData = candidate => ({
   ...candidate,
+  partyLogo: candidate.partyLogo ? (({ data, ...file }) => file)(candidate.partyLogo) : null,
+  candidatePhoto: candidate.candidatePhoto ? (({ data, ...file }) => file)(candidate.candidatePhoto) : null,
   documents: (candidate.documents || []).map(({ data, ...document }) => document),
 });
 
@@ -378,8 +400,34 @@ app.get('/api/public/candidates', (_req, res) => {
   const approved = state.candidates.filter(c => c.status === 'Approved');
   res.json(state.positions.map(position => ({
     ...position,
-    candidates: approved.filter(candidate => candidate.positionId === position.id).map(({ documents, ...candidate }) => candidate),
+    candidates: approved.filter(candidate => candidate.positionId === position.id).map(candidate => ({
+      id: candidate.id,
+      name: candidate.name,
+      biography: candidate.biography || '',
+      manifesto: candidate.manifesto || '',
+      partyName: candidate.partyName || '',
+      partyLogoUrl: candidate.partyLogo?.data ? `/api/public/candidates/${candidate.id}/media/partyLogo` : '',
+      candidatePhotoUrl: candidate.candidatePhoto?.data ? `/api/public/candidates/${candidate.id}/media/candidatePhoto` : '',
+    })),
   })).filter(position => position.candidates.length));
+});
+app.get('/api/public/candidates/:id/media/:field', (req, res) => {
+  if (!['partyLogo', 'candidatePhoto'].includes(req.params.field)) {
+    return res.status(404).json({ error: 'Candidate image not found.' });
+  }
+  const candidate = state.candidates.find(item => item.id === Number(req.params.id) && item.status === 'Approved');
+  const image = candidate?.[req.params.field];
+  if (!image?.data || !['image/jpeg', 'image/png'].includes(image.type)) {
+    return res.status(404).json({ error: 'Candidate image not found.' });
+  }
+  const contents = Buffer.from(image.data, 'base64');
+  res.set({
+    'Content-Type': image.type,
+    'Content-Length': contents.length,
+    'Content-Disposition': 'inline',
+    'X-Content-Type-Options': 'nosniff',
+  });
+  res.send(contents);
 });
 
 app.get('/api/public/elections', (_req, res) => {
@@ -532,7 +580,7 @@ app.post('/api/public/candidate-applications/verify', identityVerifyLimiter, (re
 
 app.post('/api/public/candidate-applications', publicToken('candidate-application'), (req, res, next) => {
   if (!scheduleIsOpen(state.schedules.candidate)) return res.status(409).json({ error: 'Candidate registration is not yet open. Visit the Election Timetable.' });
-  candidateUpload.array('documents', 5)(req, res, next);
+  candidateUploadFields(req, res, next);
 }, (req, res) => {
   const member = state.members.find(item => item.id === req.publicClaims.memberId && item.status === 'Approved');
   if (!member) return res.status(403).json({ error: 'Only approved registered members may apply as candidates.' });
@@ -545,16 +593,8 @@ app.post('/api/public/candidate-applications', publicToken('candidate-applicatio
   )) return res.status(409).json({ error: 'You have already applied for this position.' });
 
   const candidateId = nextCandidateId();
-  const documents = (req.files || []).map(file => {
-    const id = crypto.randomUUID();
-    return {
-      id,
-      name: file.originalname,
-      type: file.mimetype,
-      data: file.buffer.toString('base64'),
-      url: `/api/candidates/${candidateId}/documents/${id}`,
-    };
-  });
+  const uploads = req.files || {};
+  const documents = (uploads.documents || []).map(file => candidateFileRecord(file, candidateId));
   const candidate = {
     id: candidateId,
     applicationId: `LSA-C-${new Date().getFullYear()}-${crypto.randomBytes(4).toString('hex').toUpperCase()}`,
@@ -564,6 +604,9 @@ app.post('/api/public/candidate-applications', publicToken('candidate-applicatio
     phone: member.phone || '',
     positionId: position.id,
     position: position.name,
+    partyName: String(req.body.partyName || '').trim(),
+    partyLogo: uploads.partyLogo?.[0] ? candidateFileRecord(uploads.partyLogo[0], candidateId) : null,
+    candidatePhoto: uploads.candidatePhoto?.[0] ? candidateFileRecord(uploads.candidatePhoto[0], candidateId) : null,
     biography: String(req.body.biography || '').trim(),
     manifesto: String(req.body.manifesto || '').trim(),
     status: 'Pending',
@@ -789,19 +832,11 @@ app.delete('/api/members/:id', auth(['admin', 'superadmin']), (req, res) => {
 });
 
 app.get('/api/candidates', auth(['admin', 'superadmin', 'committee']), (_req, res) => res.json(state.candidates.map(candidateWithoutDocumentData)));
-app.post('/api/candidates', auth(['admin', 'superadmin']), candidateUpload.array('documents', 5), (req, res) => {
+app.post('/api/candidates', auth(['admin', 'superadmin']), candidateUploadFields, (req, res) => {
   const body = { ...req.body, positionId: Number(req.body.positionId), declaration: req.body.declaration === 'true' || req.body.declaration === true };
   const candidateId = nextCandidateId();
-  const documents = (req.files || []).map(file => {
-    const id = crypto.randomUUID();
-    return {
-      id,
-      name: file.originalname,
-      type: file.mimetype,
-      data: file.buffer.toString('base64'),
-      url: `/api/candidates/${candidateId}/documents/${id}`,
-    };
-  });
+  const uploads = req.files || {};
+  const documents = (uploads.documents || []).map(file => candidateFileRecord(file, candidateId));
   const member = state.members.find(m => String(m.membershipId || '').toLowerCase() === String(body.membershipId || '').toLowerCase());
   if (!member || member.status !== 'Approved') return res.status(400).json({ error: 'Candidate must be an approved registered member' });
   const position = state.positions.find(p => p.id === body.positionId);
@@ -817,6 +852,9 @@ app.post('/api/candidates', auth(['admin', 'superadmin']), candidateUpload.array
     positionId: position.id,
     status: 'Approved',
     source: 'administrator',
+    partyName: String(body.partyName || '').trim(),
+    partyLogo: uploads.partyLogo?.[0] ? candidateFileRecord(uploads.partyLogo[0], candidateId) : null,
+    candidatePhoto: uploads.candidatePhoto?.[0] ? candidateFileRecord(uploads.candidatePhoto[0], candidateId) : null,
     documents,
   };
   state.candidates.push(candidate);
@@ -1116,37 +1154,78 @@ app.get('/api/results/final/:electionId', auth(), (req, res) => {
 });
 
 app.get('/api/audit', auth(['admin', 'superadmin']), (_req, res) => res.json(state.audit));
-app.get('/api/reports/:type/export', auth(['admin', 'superadmin', 'committee']), (req, res) => {
-  const format = String(req.query.format || 'csv').toLowerCase();
-  const election = state.elections[0] || null;
-  const report = {
-    type: req.params.type,
+const reportDefinitions = {
+  'member-registration': { title: 'Member registration', columns: ['Member ID', 'Name', 'Membership ID', 'Email', 'County', 'Status', 'Registration date'], rows: () => state.members.map(member => [member.id, member.name, member.membershipId, member.email, member.county, member.status, member.registrationDate]) },
+  'approved-candidates': { title: 'Approved candidates', columns: ['Application ID', 'Name', 'Party', 'Position', 'Status'], rows: () => state.candidates.filter(candidate => candidate.status === 'Approved').map(candidate => [candidate.applicationId, candidate.name, candidate.partyName, candidate.position, candidate.status]) },
+  'election-participation': { title: 'Election participation', columns: ['Election', 'Status', 'Eligible voters', 'Ballots submitted', 'Turnout'], rows: (election, result) => election ? [[election.name, election.status, result.eligibleVoters, result.ballotsSubmitted, `${result.turnout}%`]] : [] },
+  'live-election': { title: 'Live election', columns: ['Position', 'Candidate', 'Party', 'Votes', 'Vote share'], rows: (_election, result) => result.positions.flatMap(position => position.candidates.map(candidate => [position.name, candidate.name, candidate.partyName, candidate.votes, `${candidate.percentage}%`])) },
+  'final-election-results': { title: 'Final election results', columns: ['Position', 'Candidate', 'Party', 'Votes', 'Vote share'], rows: (_election, result) => result.positions.flatMap(position => position.candidates.map(candidate => [position.name, candidate.name, candidate.partyName, candidate.votes, `${candidate.percentage}%`])) },
+  'candidate-performance': { title: 'Candidate performance', columns: ['Candidate', 'Party', 'Position', 'Status', 'Votes', 'Vote share'], rows: (election, result) => {
+    const performance = new Map(result.positions.flatMap(position => position.candidates.map(candidate => [candidate.id, candidate])));
+    return state.candidates.map(candidate => {
+      const tally = performance.get(candidate.id);
+      return [candidate.name, candidate.partyName, candidate.position, candidate.status, tally?.votes || 0, `${tally?.percentage || 0}%`];
+    });
+  } },
+  'position-by-position-results': { title: 'Position-by-position results', columns: ['Position', 'Candidate', 'Party', 'Votes', 'Vote share', 'Rank'], rows: (_election, result) => result.positions.flatMap(position => [...position.candidates]
+    .sort((left, right) => right.votes - left.votes)
+    .map((candidate, index) => [position.name, candidate.name, candidate.partyName, candidate.votes, `${candidate.percentage}%`, index + 1])) },
+  'voter-turnout': { title: 'Voter turnout', columns: ['Election', 'Eligible voters', 'Ballots submitted', 'Turnout'], rows: (election, result) => election ? [[election.name, result.eligibleVoters, result.ballotsSubmitted, `${result.turnout}%`]] : [] },
+  'election-audit': { title: 'Election audit', columns: ['Time', 'Actor', 'Action', 'Type'], rows: () => state.audit.map(entry => [entry.time, entry.actor, entry.action, entry.type]) },
+};
+const makeReport = (type, election) => {
+  const definition = reportDefinitions[type];
+  if (!definition) return null;
+  const result = election ? resultData(election) : { positions: [], eligibleVoters: state.members.filter(member => member.status === 'Approved').length, ballotsSubmitted: 0, turnout: 0 };
+  return {
+    type,
+    title: definition.title,
     generatedAt: now(),
     election,
-    totalMembers: state.members.length,
-    totalCandidates: state.candidates.length,
+    columns: definition.columns,
+    rows: definition.rows(election, result),
   };
-  if (format === 'csv') {
-    const csv = [
-      'Section,Value',
-      `Report,${report.type}`,
-      `Generated At,${report.generatedAt}`,
-      `Election,${election?.name || ''}`,
-      `Total Members,${report.totalMembers}`,
-      `Total Candidates,${report.totalCandidates}`,
-    ].join('\n');
-    res.setHeader('Content-Type', 'text/csv');
-    res.setHeader('Content-Disposition', `attachment; filename="${req.params.type}-report.csv"`);
-    return res.send(csv);
+};
+const csvCell = value => `"${String(value ?? '').replaceAll('"', '""')}"`;
+const htmlText = value => String(value ?? '').replace(/[&<>"']/g, character => ({
+  '&': '&amp;',
+  '<': '&lt;',
+  '>': '&gt;',
+  '"': '&quot;',
+  "'": '&#39;',
+}[character]));
+app.get('/api/reports/:type/export', auth(['admin', 'superadmin', 'committee']), (req, res) => {
+  const type = String(req.params.type).toLowerCase();
+  const election = state.elections.find(item => item.id === Number(req.query.electionId)) || state.elections[0] || null;
+  const report = makeReport(type, election);
+  if (!report) return res.status(404).json({ error: 'Unknown report type.' });
+  const format = String(req.query.format || 'csv').toLowerCase();
+  const fileName = `${type}-report`;
+  if (format === 'csv' || format === 'excel') {
+    const csv = [report.columns, ...report.rows].map(row => row.map(csvCell).join(',')).join('\r\n');
+    res.setHeader('Content-Type', 'text/csv; charset=utf-8');
+    res.setHeader('Content-Disposition', `attachment; filename="${fileName}.csv"`);
+    return res.send(`\uFEFF${csv}`);
   }
-  if (format === 'pdf') {
-    res.setHeader('Content-Type', 'text/html');
-    res.setHeader('Content-Disposition', `inline; filename="${req.params.type}-report.html"`);
-    return res.send(`<!doctype html><html><head><title>${req.params.type} Report</title></head><body><h1>LOFA STUDENTS ASSOCIATION</h1><h2>${req.params.type} Report</h2><p>Election: ${election?.name || ''}</p><p>Generated: ${now()}</p><p>Total members: ${report.totalMembers}</p><p>Total candidates: ${report.totalCandidates}</p></body></html>`);
+  if (format === 'pdf' || format === 'print') {
+    const heading = report.columns.map(column => `<th>${htmlText(column)}</th>`).join('');
+    const rows = report.rows.length
+      ? report.rows.map(row => `<tr>${row.map(value => `<td>${htmlText(value)}</td>`).join('')}</tr>`).join('')
+      : `<tr><td colspan="${report.columns.length}">No records found.</td></tr>`;
+    const html = `<!doctype html><html><head><meta charset="utf-8"><title>${htmlText(report.title)}</title><style>body{font:14px Arial,sans-serif;color:#10234a;margin:32px}h1{color:#082b68}p{color:#52627d}table{width:100%;border-collapse:collapse;margin-top:24px}th,td{border:1px solid #c8d8f2;padding:9px;text-align:left}th{background:#f4f7fc}@media print{body{margin:12mm}thead{display:table-header-group}}</style></head><body><h1>LOFA STUDENTS ASSOCIATION</h1><h2>${htmlText(report.title)}</h2><p>${htmlText(report.election?.name || 'Election data')} | Generated ${htmlText(report.generatedAt)}</p><table><thead><tr>${heading}</tr></thead><tbody>${rows}</tbody></table></body></html>`;
+    res.setHeader('Content-Type', 'text/html; charset=utf-8');
+    res.setHeader('Content-Disposition', `inline; filename="${fileName}.html"`);
+    return res.send(html);
   }
+  return res.status(400).json({ error: 'Format must be CSV/Excel, PDF, or print.' });
+});
+app.get('/api/reports/:type', auth(['admin', 'superadmin', 'committee']), (req, res) => {
+  const type = String(req.params.type).toLowerCase();
+  const election = state.elections.find(item => item.id === Number(req.query.electionId)) || state.elections[0] || null;
+  const report = makeReport(type, election);
+  if (!report) return res.status(404).json({ error: 'Unknown report type.' });
   res.json(report);
 });
-app.get('/api/reports/:type', auth(['admin', 'superadmin', 'committee']), (req, res) => res.json({ type: req.params.type, generatedAt: now(), election: state.elections[0], totalMembers: state.members.length, totalCandidates: state.candidates.length }));
 
 app.use('/api', (_req, res) => res.status(404).json({ error: 'API endpoint not found' }));
 const dist = path.join(__dirname, '..', 'frontend', 'dist');

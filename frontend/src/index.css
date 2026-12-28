@@ -27,6 +27,16 @@
   .record-table-heading h1{font-size:14px}
   .record-table-heading p{font-size:10px}
 }
+.report-card{border:1px solid #edf1f7;border-radius:7px;background:#fbfcff;padding:14px;display:flex;flex-direction:column;gap:12px}
+.report-card-title{display:flex;align-items:center;gap:9px;color:var(--header);font-size:12px}
+.report-card-title svg{width:19px;color:var(--blue)}
+.report-card-actions{display:flex;flex-wrap:wrap;gap:7px}
+.report-card-actions button{height:auto;min-height:34px;display:inline-flex;align-items:center;justify-content:center;border:1px solid var(--border);border-radius:5px;background:white;color:var(--header);padding:7px 12px;font-size:11px;font-weight:600}
+.report-card-actions button:hover:not(:disabled){background:#eaf2ff}
+.report-card-actions button:disabled{opacity:.55;cursor:wait}
+.public-candidate-photo{width:112px;height:112px;border-radius:50%;object-fit:cover;margin:0 auto 8px;display:block}
+.candidate-party{display:flex;align-items:center;justify-content:center;gap:7px;margin:8px 0;color:var(--header);font-size:11px;font-weight:700}
+.candidate-party img{width:30px;height:30px;object-fit:contain}
 .row-actions button.deactivate-button{background:#dc2626;border-color:#dc2626;color:white}.row-actions button.deactivate-button:hover{background:#b91c1c;border-color:#b91c1c}
 .row-actions button.approve-button{background:#16a34a;border-color:#16a34a;color:white}.row-actions button.approve-button:hover{background:#15803d;border-color:#15803d}.row-actions button.reject-button{background:#dc2626;border-color:#dc2626;color:white}.row-actions button.reject-button:hover{background:#b91c1c;border-color:#b91c1c}.badge.correction-required{background:#fff1df;color:#b85c00}
 .candidate-action-select{height:34px;min-width:150px;border:1px solid var(--border);border-radius:5px;background:white;color:var(--header);padding:0 8px;font-size:12px;font-weight:600}.badge.rejected{background:#feecec;color:#dc2626}.badge.disqualified{background:#fee2e2;color:#991b1b}
