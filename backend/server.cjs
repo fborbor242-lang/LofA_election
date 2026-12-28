@@ -198,6 +198,8 @@ const state = {
   authorizations: [],
   audit: [{ id: 1, time: now(), action: 'System initialized', actor: 'System', type: 'success' }],
   contactMessages: [],
+  contactMessageSequence: 1,
+  settings: { developmentMode: false },
   notifications: [
     { id: 1, role: 'admin', title: 'Candidate application review', message: 'Review pending candidate nominations.', read: false, time: now() },
   ],
@@ -211,6 +213,14 @@ const state = {
 const nextMemberId = () => state.members.reduce((maxId, member) => Math.max(maxId, Number(member.id) || 0), 0) + 1;
 const nextCandidateId = () => state.candidates.reduce((maxId, candidate) => Math.max(maxId, Number(candidate.id) || 0), 0) + 1;
 const nextElectionId = () => state.elections.reduce((maxId, election) => Math.max(maxId, Number(election.id) || 0), 0) + 1;
+const nextContactMessageId = () => {
+  const nextId = Math.max(
+    Number(state.contactMessageSequence) || 1,
+    state.contactMessages.reduce((maxId, message) => Math.max(maxId, Number(message.id) || 0), 0) + 1
+  );
+  state.contactMessageSequence = nextId + 1;
+  return nextId;
+};
 const candidateUploadFields = candidateUpload.fields([
   { name: 'documents', maxCount: 5 },
   { name: 'partyLogo', maxCount: 1 },
@@ -306,6 +316,8 @@ async function initPostgres() {
     if (snapshot.authorizations) state.authorizations = snapshot.authorizations;
     if (snapshot.audit) state.audit = snapshot.audit;
     if (snapshot.contactMessages) state.contactMessages = snapshot.contactMessages;
+    if (snapshot.contactMessageSequence) state.contactMessageSequence = snapshot.contactMessageSequence;
+    if (snapshot.settings) state.settings = { ...state.settings, ...snapshot.settings };
     if (snapshot.notifications) state.notifications = snapshot.notifications;
     if (snapshot.schedules) {
       state.schedules = snapshot.schedules;
@@ -325,7 +337,7 @@ async function initPostgres() {
   if (state.users.length !== userCount || scheduleTimezoneUpdated) await persistState();
 }
 
-async function persistState() {
+async function persistState({ throwOnError = false } = {}) {
   if (!pool) return;
   const snapshot = {
     users: state.users,
@@ -337,15 +349,22 @@ async function persistState() {
     authorizations: state.authorizations,
     audit: state.audit,
     contactMessages: state.contactMessages,
+    contactMessageSequence: state.contactMessageSequence,
+    settings: state.settings,
     notifications: state.notifications,
     schedules: state.schedules,
   };
-  await pool.query(
-    `INSERT INTO app_state (key, value, updated_at)
-     VALUES ('runtime-state', $1::jsonb, NOW())
-     ON CONFLICT (key) DO UPDATE SET value = EXCLUDED.value, updated_at = NOW()`,
-    [JSON.stringify(snapshot)]
-  ).catch(error => console.error('Could not persist application state:', error.message));
+  try {
+    await pool.query(
+      `INSERT INTO app_state (key, value, updated_at)
+       VALUES ('runtime-state', $1::jsonb, NOW())
+       ON CONFLICT (key) DO UPDATE SET value = EXCLUDED.value, updated_at = NOW()`,
+      [JSON.stringify(snapshot)]
+    );
+  } catch (error) {
+    console.error('Could not persist application state:', error.message);
+    if (throwOnError) throw error;
+  }
 }
 
 function auth(requiredRole) {
@@ -478,8 +497,8 @@ app.post('/api/public/contact-messages', (req, res) => {
     return res.status(400).json({ error: 'Please provide a valid email address.' });
   }
 
-  const id = state.contactMessages.length + 1;
-  const contactMessage = { id, ...message, createdAt: now(), readAt: null };
+  const id = nextContactMessageId();
+  const contactMessage = { id, ...message, createdAt: now(), readAt: null, archivedAt: null };
   state.contactMessages.unshift(contactMessage);
   const notification = {
     id: state.notifications.length + 1,
@@ -781,6 +800,32 @@ app.put('/api/contact-messages/:id/read', auth(['admin', 'superadmin']), (req, r
   persistState();
   res.json(contactMessage);
 });
+app.put('/api/contact-messages/:id/unread', auth(['admin', 'superadmin']), (req, res) => {
+  const contactMessage = state.contactMessages.find(item => item.id === Number(req.params.id));
+  if (!contactMessage) return res.status(404).json({ error: 'Contact message not found' });
+  contactMessage.readAt = null;
+  const notification = state.notifications.find(item => item.type === 'contact' && item.contactMessageId === contactMessage.id);
+  if (notification) notification.read = false;
+  persistState();
+  res.json(contactMessage);
+});
+app.put('/api/contact-messages/:id/archive', auth(['admin', 'superadmin']), (req, res) => {
+  const contactMessage = state.contactMessages.find(item => item.id === Number(req.params.id));
+  if (!contactMessage) return res.status(404).json({ error: 'Contact message not found' });
+  if (typeof req.body.archived !== 'boolean') return res.status(400).json({ error: 'Provide archived as true or false.' });
+  contactMessage.archivedAt = req.body.archived ? contactMessage.archivedAt || now() : null;
+  persistState();
+  res.json(contactMessage);
+});
+app.delete('/api/contact-messages/:id', auth(['admin', 'superadmin']), (req, res) => {
+  const index = state.contactMessages.findIndex(item => item.id === Number(req.params.id));
+  if (index < 0) return res.status(404).json({ error: 'Contact message not found' });
+  const [contactMessage] = state.contactMessages.splice(index, 1);
+  state.notifications = state.notifications.filter(item => !(item.type === 'contact' && item.contactMessageId === contactMessage.id));
+  audit(`Contact message deleted: ${contactMessage.subject}`, req.user.name, 'security');
+  persistState();
+  res.status(204).end();
+});
 
 app.get('/api/members', auth(['admin', 'superadmin', 'committee']), (req, res) => {
   const q = String(req.query.q || '').toLowerCase();
@@ -942,7 +987,11 @@ app.delete('/api/positions/:id', auth(['admin', 'superadmin']), (req, res) => {
 
 app.get('/api/elections', auth(['admin', 'superadmin', 'committee']), (_req, res) => res.json(state.elections));
 app.post('/api/elections', auth(['admin', 'superadmin']), (req, res) => {
-  const election = { id: nextElectionId(), name: req.body.name, startDate: req.body.startDate, endDate: req.body.endDate, status: req.body.status || 'Draft', positions: req.body.positions || state.positions.map(p => p.id), liveVisible: true, certified: false, published: false };
+  if (req.body.testOnly !== undefined && typeof req.body.testOnly !== 'boolean') return res.status(400).json({ error: 'Test election must be true or false.' });
+  if (req.body.testOnly === true && req.body.status && req.body.status !== 'Draft') {
+    return res.status(400).json({ error: 'A test election must be created as a draft.' });
+  }
+  const election = { id: nextElectionId(), name: req.body.name, startDate: req.body.startDate, endDate: req.body.endDate, status: req.body.status || 'Draft', positions: req.body.positions || state.positions.map(p => p.id), liveVisible: true, certified: false, published: false, testOnly: req.body.testOnly === true };
   state.elections.push(election);
   audit(`Election created: ${election.name}`, req.user.name);
   persistState();
@@ -951,6 +1000,17 @@ app.post('/api/elections', auth(['admin', 'superadmin']), (req, res) => {
 app.put('/api/elections/:id', auth(['admin', 'superadmin']), (req, res) => {
   const i = state.elections.findIndex(e => e.id === Number(req.params.id));
   if (i < 0) return res.status(404).json({ error: 'Election not found' });
+  if (req.body.testOnly !== undefined && typeof req.body.testOnly !== 'boolean') return res.status(400).json({ error: 'Test election must be true or false.' });
+  if (req.body.testOnly === true && state.elections[i].testOnly !== true) {
+    const election = state.elections[i];
+    if (
+      election.status !== 'Draft' ||
+      election.published ||
+      election.certified ||
+      state.ballots.some(ballot => ballot.electionId === election.id) ||
+      state.authorizations.some(authorization => authorization.electionId === election.id)
+    ) return res.status(409).json({ error: 'Only draft elections with no voting activity can be marked as test elections.' });
+  }
   state.elections[i] = { ...state.elections[i], ...req.body };
   audit(`Election updated: ${state.elections[i].name}`, req.user.name);
   persistState();
@@ -1018,15 +1078,21 @@ app.delete('/api/elections/:id', auth(['admin', 'superadmin']), (req, res) => {
   const index = state.elections.findIndex(item => item.id === Number(req.params.id));
   if (index < 0) return res.status(404).json({ error: 'Election not found' });
   const election = state.elections[index];
-  if (election.status !== 'Draft' || election.published || election.certified) {
-    return res.status(409).json({ error: 'Only draft elections that have not been certified or published can be deleted.' });
+  const developmentTestDelete = state.settings.developmentMode === true && election.testOnly === true;
+  if (!developmentTestDelete) {
+    if (election.status !== 'Draft' || election.published || election.certified) {
+      return res.status(409).json({ error: 'Only draft elections that have not been certified or published can be deleted.' });
+    }
+    if (
+      state.ballots.some(ballot => ballot.electionId === election.id) ||
+      state.authorizations.some(authorization => authorization.electionId === election.id)
+    ) return res.status(409).json({ error: 'An election with voting activity cannot be deleted.' });
+  } else {
+    state.ballots = state.ballots.filter(ballot => ballot.electionId !== election.id);
+    state.authorizations = state.authorizations.filter(authorization => authorization.electionId !== election.id);
   }
-  if (
-    state.ballots.some(ballot => ballot.electionId === election.id) ||
-    state.authorizations.some(authorization => authorization.electionId === election.id)
-  ) return res.status(409).json({ error: 'An election with voting activity cannot be deleted.' });
   state.elections.splice(index, 1);
-  audit(`Draft election deleted: ${election.name}`, req.user.name);
+  audit(`${developmentTestDelete ? 'Test election' : 'Draft election'} deleted: ${election.name}`, req.user.name, developmentTestDelete ? 'security' : 'info');
   persistState();
   res.status(204).end();
 });
@@ -1154,6 +1220,27 @@ app.get('/api/results/final/:electionId', auth(), (req, res) => {
 });
 
 app.get('/api/audit', auth(['admin', 'superadmin']), (_req, res) => res.json(state.audit));
+app.get('/api/settings', auth(['admin', 'superadmin']), (_req, res) => res.json(state.settings));
+app.put('/api/settings', auth(['admin', 'superadmin']), async (req, res) => {
+  if (typeof req.body.developmentMode !== 'boolean') {
+    return res.status(400).json({ error: 'Development Mode must be enabled or disabled with a boolean value.' });
+  }
+  const enabled = req.body.developmentMode;
+  if (enabled !== state.settings.developmentMode) {
+    const previousSettings = state.settings;
+    const previousAuditLength = state.audit.length;
+    state.settings = { ...state.settings, developmentMode: enabled };
+    audit(`Development Mode ${enabled ? 'enabled' : 'disabled'}`, req.user.name, 'security');
+    try {
+      await persistState({ throwOnError: true });
+    } catch {
+      state.settings = previousSettings;
+      state.audit.length = previousAuditLength;
+      return res.status(500).json({ error: 'Could not save Development Mode. Please try again.' });
+    }
+  }
+  res.json(state.settings);
+});
 const reportDefinitions = {
   'member-registration': { title: 'Member registration', columns: ['Member ID', 'Name', 'Membership ID', 'Email', 'County', 'Status', 'Registration date'], rows: () => state.members.map(member => [member.id, member.name, member.membershipId, member.email, member.county, member.status, member.registrationDate]) },
   'approved-candidates': { title: 'Approved candidates', columns: ['Application ID', 'Name', 'Party', 'Position', 'Status'], rows: () => state.candidates.filter(candidate => candidate.status === 'Approved').map(candidate => [candidate.applicationId, candidate.name, candidate.partyName, candidate.position, candidate.status]) },

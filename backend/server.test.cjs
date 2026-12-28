@@ -98,6 +98,82 @@ test('health and public candidates endpoints work', async t => {
     },
     body: body instanceof FormData ? body : body ? JSON.stringify(body) : undefined,
   });
+  assert.equal((await request('/api/settings')).status, 401);
+  const defaultSettings = await request('/api/settings', { token: loginBody.token });
+  assert.equal(defaultSettings.status, 200);
+  assert.deepEqual(await defaultSettings.json(), { developmentMode: false });
+  assert.equal((await request('/api/settings', {
+    method: 'PUT',
+    token: loginBody.token,
+    body: { developmentMode: 'true' },
+  })).status, 400);
+  const enabledSettings = await request('/api/settings', {
+    method: 'PUT',
+    token: loginBody.token,
+    body: { developmentMode: true },
+  });
+  assert.equal(enabledSettings.status, 200);
+  assert.equal((await enabledSettings.json()).developmentMode, true);
+  assert.equal((await request('/api/settings', { token: loginBody.token }).then(response => response.json())).developmentMode, true);
+  const disabledSettings = await request('/api/settings', {
+    method: 'PUT',
+    token: loginBody.token,
+    body: { developmentMode: false },
+  });
+  assert.equal(disabledSettings.status, 200);
+  assert.equal((await disabledSettings.json()).developmentMode, false);
+
+  const markedUnread = await request(`/api/contact-messages/${messages[0].id}/unread`, {
+    method: 'PUT',
+    token: loginBody.token,
+  });
+  assert.equal(markedUnread.status, 200);
+  assert.equal((await markedUnread.json()).readAt, null);
+  const markedArchived = await request(`/api/contact-messages/${messages[0].id}/archive`, {
+    method: 'PUT',
+    token: loginBody.token,
+    body: { archived: true },
+  });
+  assert.equal(markedArchived.status, 200);
+  assert.ok((await markedArchived.json()).archivedAt);
+  assert.equal((await request(`/api/contact-messages/${messages[0].id}/archive`, {
+    method: 'PUT',
+    token: loginBody.token,
+    body: { archived: false },
+  }).then(response => response.json())).archivedAt, null);
+  assert.equal((await request(`/api/contact-messages/${messages[0].id}/archive`, {
+    method: 'PUT',
+    token: loginBody.token,
+    body: { archived: 'false' },
+  })).status, 400);
+  assert.equal((await request(`/api/contact-messages/${messages[0].id}/reply`, {
+    method: 'POST',
+    token: loginBody.token,
+    body: { message: 'No reply functionality.' },
+  })).status, 404);
+  assert.equal((await request(`/api/contact-messages/${messages[0].id}`, {
+    method: 'DELETE',
+    token: loginBody.token,
+  })).status, 204);
+  assert.equal((await request(`/api/contact-messages/${messages[0].id}`, {
+    method: 'DELETE',
+    token: loginBody.token,
+  })).status, 404);
+  const secondContactMessage = await request('/api/public/contact-messages', {
+    method: 'POST',
+    body: { name: 'Another Sender', email: 'another@example.com', subject: 'Follow-up', message: 'A new message.' },
+  });
+  assert.equal(secondContactMessage.status, 201);
+  const remainingMessages = await request('/api/contact-messages', { token: loginBody.token }).then(response => response.json());
+  assert.equal(remainingMessages.length, 1);
+  assert.ok(remainingMessages[0].id > messages[0].id);
+  assert.equal((await request('/api/notifications', { token: loginBody.token }).then(response => response.json()))
+    .some(item => item.type === 'contact' && item.contactMessageId === messages[0].id), false);
+  assert.equal((await request(`/api/contact-messages/${remainingMessages[0].id}`, {
+    method: 'DELETE',
+    token: loginBody.token,
+  })).status, 204);
+
   const memberLogin = await request('/api/auth/login', {
     method: 'POST',
     body: { email: 'mary@example.com', password: 'Member@123' },
@@ -382,6 +458,11 @@ test('health and public candidates endpoints work', async t => {
     method: 'POST',
     body: { membershipId: 'LSA-2026-001', email: 'mary@example.com', dateOfBirth: '1998-02-14' },
   })).status, 409);
+  assert.equal((await request('/api/elections/1', {
+    method: 'PUT',
+    token: loginBody.token,
+    body: { testOnly: true },
+  })).status, 409);
 
   assert.equal((await request('/api/members/1', {
     method: 'DELETE',
@@ -518,6 +599,49 @@ test('health and public candidates endpoints work', async t => {
     method: 'DELETE',
     token: loginBody.token,
   })).status, 409);
+  assert.equal((await request(`/api/elections/${publishedElection.id}`, {
+    method: 'PUT',
+    token: loginBody.token,
+    body: { testOnly: true },
+  })).status, 409);
+
+  const invalidTestElection = await request('/api/elections', {
+    method: 'POST',
+    token: loginBody.token,
+    body: { name: 'Invalid Published Test Election', status: 'Published', testOnly: true },
+  });
+  assert.equal(invalidTestElection.status, 400);
+  const testElectionResponse = await request('/api/elections', {
+    method: 'POST',
+    token: loginBody.token,
+    body: { name: 'Development Mode Test Election', startDate: '2027-01-01', endDate: '2027-01-02', testOnly: true },
+  });
+  assert.equal(testElectionResponse.status, 201);
+  const testElection = await testElectionResponse.json();
+  assert.equal(testElection.testOnly, true);
+  const certifiedTestElection = await request(`/api/elections/${testElection.id}`, {
+    method: 'PUT',
+    token: loginBody.token,
+    body: { status: 'Published', published: true, certified: true },
+  });
+  assert.equal(certifiedTestElection.status, 200);
+  assert.equal((await request(`/api/elections/${testElection.id}`, {
+    method: 'DELETE',
+    token: loginBody.token,
+  })).status, 409);
+  const reenabledSettings = await request('/api/settings', {
+    method: 'PUT',
+    token: loginBody.token,
+    body: { developmentMode: true },
+  });
+  assert.equal(reenabledSettings.status, 200);
+  assert.equal((await reenabledSettings.json()).developmentMode, true);
+  assert.equal((await request(`/api/elections/${testElection.id}`, {
+    method: 'DELETE',
+    token: loginBody.token,
+  })).status, 204);
+  assert.equal((await request('/api/elections', { token: loginBody.token }).then(response => response.json()))
+    .some(election => election.id === testElection.id), false);
 
   const memberReport = await request('/api/reports/member-registration/export?format=csv', { token: loginBody.token });
   assert.equal(memberReport.status, 200);

@@ -1,9 +1,10 @@
-import { Component, useEffect, useState } from 'react';
+import { Component, useCallback, useEffect, useState } from 'react';
 import { io } from 'socket.io-client';
 import {
   LayoutDashboard, Users, UserPlus, BriefcaseBusiness, CalendarDays, Vote,
   Activity, Trophy, FileText, ShieldCheck, Settings, LogOut, Search,
-  Download, Plus, CheckCircle2, Menu, X, Bell, ChevronRight, Mail,
+  Download, Plus, CheckCircle2, Menu, X, Bell, ChevronRight, ChevronLeft, Mail,
+  MailOpen, Inbox, Archive, Trash2, MoreVertical, RefreshCw, CheckCheck,
   TrendingUp, UserCheck, Clock3, ReceiptText, Printer, Eye, EyeOff
 } from 'lucide-react';
 import './index.css';
@@ -319,7 +320,8 @@ function Positions() {
 }
 
 function Elections() {
-  const [rows,setRows]=useState([]),[open,setOpen]=useState(false),[form,setForm]=useState({name:'',startDate:'',endDate:''});
+  const [rows,setRows]=useState([]),[open,setOpen]=useState(false),[form,setForm]=useState({name:'',startDate:'',endDate:'',testOnly:false});
+  const [developmentMode,setDevelopmentMode]=useState(false);
   const [schedules,setSchedules]=useState({registration:{},candidate:{},election:{}});
   const [scheduleForms,setScheduleForms]=useState({registration:{},candidate:{},election:{}});
   const [scheduleFeedback,setScheduleFeedback]=useState({});
@@ -327,6 +329,7 @@ function Elections() {
   const [scheduleEditing,setScheduleEditing]=useState({});
   const [scheduleLoadError,setScheduleLoadError]=useState('');
   const load=()=>api('/api/elections').then(data=>setRows(Array.isArray(data)?data:[])).catch(()=>setRows([]));useEffect(() => { load(); }, []);
+  useEffect(()=>{api('/api/settings').then(data=>setDevelopmentMode(data.developmentMode===true)).catch(()=>setDevelopmentMode(false));},[]);
   useEffect(()=>{api('/api/election-schedules').then(data=>{if(data&&typeof data==='object'){setSchedules(data);setScheduleForms({registration:data.registration||{},candidate:data.candidate||{},election:data.election||{}});setScheduleLoadError('');}}).catch(error=>setScheduleLoadError(error.message))},[]);
   const changeSchedule=(stage,field,value)=>{
     setScheduleForms(current=>({...current,[stage]:{...current[stage], [field]:value}}));
@@ -370,14 +373,39 @@ function Elections() {
       setScheduleFeedback(current=>({...current,[stage]:{error:error.message}}));
     }
   };
-  const submit=e=>{e.preventDefault();api('/api/elections',{method:'POST',body:JSON.stringify(form)}).then(()=>{setOpen(false);load()})};
+  const submit=async e=>{
+    e.preventDefault();
+    if(form.testOnly&&!window.confirm('Create this as a test-only election? Development Mode may delete test elections and their voting activity, including after certification or publication.'))return;
+    try {
+      await api('/api/elections',{method:'POST',body:JSON.stringify(form)});
+      setOpen(false);
+      setForm({name:'',startDate:'',endDate:'',testOnly:false});
+      await load();
+    } catch(error) {
+      alert(error.message);
+    }
+  };
   const changeStatus=(e,status)=>api(`/api/elections/${e.id}`,{method:'PUT',body:JSON.stringify({status})}).then(load);
+  const setTestFlag=async(election,testOnly)=>{
+    const message=testOnly
+      ?`Mark "${safeText(election.name)}" as a test election? If Development Mode is on, this election and its voting activity can be deleted regardless of status.`
+      :`Remove the test-election mark from "${safeText(election.name)}"?`;
+    if(!window.confirm(message))return;
+    try {
+      await api(`/api/elections/${election.id}`,{method:'PUT',body:JSON.stringify({testOnly})});
+      await load();
+    } catch(error) {
+      alert(error.message);
+    }
+  };
   const electionAction=async(election,action)=>{
     const prompts={
       publish:`Publish final results for "${safeText(election.name)}"?`,
       unpublish:`Unpublish final results for "${safeText(election.name)}"?`,
       duplicate:`Create a draft copy of "${safeText(election.name)}"?`,
-      delete:`Delete draft election "${safeText(election.name)}"?`,
+      delete:election.testOnly&&developmentMode
+        ?`Permanently delete test election "${safeText(election.name)}" and all voting activity attached to it?`
+        :`Delete draft election "${safeText(election.name)}"?`,
     };
     if(prompts[action]&&!window.confirm(prompts[action]))return;
     try {
@@ -446,7 +474,7 @@ function Elections() {
     {scheduleRecord('candidate','CANDIDATE REGISTRATION SCHEDULE')}
     {scheduleCard('election','ELECTION PREPARATION AND SCHEDULE')}
     {scheduleRecord('election','ELECTION PREPARATION AND SCHEDULE')}
-    <section className="panel election-record-panel"><PageHeader title="ELECTION RECORDS" subtitle="LOFA STUDENTS ASSOCIATION | OFFICIAL ELECTION RECORDS" className="record-table-heading"/><DataTable columns={['name','status','startDate','endDate','actions']} rows={rows.map(election=>({...election,status:<span className={`status ${statusClass(election.status)}`}>{safeText(election.status)}</span>,actions:<div className="row-actions election-record-actions">{election.published?<button className="schedule-cancel-button" onClick={()=>electionAction(election,'unpublish')}>Unpublish</button>:election.certified&&<button className="primary" onClick={()=>electionAction(election,'publish')}>Publish</button>}<button onClick={()=>electionAction(election,'download')}>Download</button><button onClick={()=>electionAction(election,'duplicate')}>Duplicate</button><button className="reject-button" onClick={()=>electionAction(election,'delete')}>Delete</button></div>}))}/></section>{open&&<Modal title="Create Election" onClose={()=>setOpen(false)}><form className="form-grid" onSubmit={submit}><label className="span-2">Election name<input value={form.name} onChange={e=>setForm({...form,name:e.target.value})} required/></label><label>Start date & time<input type="datetime-local" value={form.startDate} onChange={e=>setForm({...form,startDate:e.target.value})} required/></label><label>Closing date & time<input type="datetime-local" value={form.endDate} onChange={e=>setForm({...form,endDate:e.target.value})} required/></label><div className="form-actions"><button type="button" className="secondary" onClick={()=>setOpen(false)}>Cancel</button><button className="primary">Create Election</button></div></form></Modal>}</>;
+    <section className="panel election-record-panel"><PageHeader title="ELECTION RECORDS" subtitle="LOFA STUDENTS ASSOCIATION | OFFICIAL ELECTION RECORDS" className="record-table-heading"/><DataTable columns={['name','status','startDate','endDate','actions']} rows={rows.map(election=>({...election,name:<>{safeText(election.name)}{election.testOnly&&<span className="election-test-badge">Test</span>}</>,status:<span className={`status ${statusClass(election.status)}`}>{safeText(election.status)}</span>,actions:<div className="row-actions election-record-actions"><button onClick={()=>setTestFlag(election,!election.testOnly)}>{election.testOnly?'Remove test mark':'Mark as test'}</button>{election.published?<button className="schedule-cancel-button" onClick={()=>electionAction(election,'unpublish')}>Unpublish</button>:election.certified&&<button className="primary" onClick={()=>electionAction(election,'publish')}>Publish</button>}<button onClick={()=>electionAction(election,'download')}>Download</button><button onClick={()=>electionAction(election,'duplicate')}>Duplicate</button><button className="reject-button" onClick={()=>electionAction(election,'delete')}>Delete</button></div>}))}/></section>{open&&<Modal title="Create Election" onClose={()=>setOpen(false)}><form className="form-grid" onSubmit={submit}><label className="span-2">Election name<input value={form.name} onChange={e=>setForm({...form,name:e.target.value})} required/></label><label>Start date & time<input type="datetime-local" value={form.startDate} onChange={e=>setForm({...form,startDate:e.target.value})} required/></label><label>Closing date & time<input type="datetime-local" value={form.endDate} onChange={e=>setForm({...form,endDate:e.target.value})} required/></label><label className="span-2 declaration"><input type="checkbox" checked={form.testOnly} onChange={e=>setForm({...form,testOnly:e.target.checked})}/> Mark as a test election (Development Mode can remove it and its voting data)</label><div className="form-actions"><button type="button" className="secondary" onClick={()=>setOpen(false)}>Cancel</button><button className="primary">Create Election</button></div></form></Modal>}</>;
 }
 
 function Ballot() {
@@ -514,10 +542,22 @@ function Results({ final=false }) {
 
 function GenericPage({ name }) {
   const [rows,setRows]=useState([]);
+  const [settings,setSettings]=useState({developmentMode:false});
+  const [settingsError,setSettingsError]=useState('');
+  const [settingsLoading,setSettingsLoading]=useState(true);
+  const [settingsSaving,setSettingsSaving]=useState(false);
   const [reportError,setReportError]=useState('');
   const [reportBusy,setReportBusy]=useState(false);
   useEffect(()=>{
-    if(name==='Settings'||name==='Reports') {setRows([]);return;}
+    if(name==='Reports') return;
+    if(name==='Settings') {
+      let active=true;
+      api('/api/settings')
+        .then(value=>{if(active){setSettings({...value,developmentMode:value.developmentMode===true});setSettingsError('');}})
+        .catch(error=>{if(active)setSettingsError(error.message);})
+        .finally(()=>{if(active)setSettingsLoading(false);});
+      return()=>{active=false;};
+    }
     api(name==='Audit Logs'?'/api/audit':`/api/reports/${statusClass(name).replaceAll('-','-')}`).then(d=>setRows(Array.isArray(d)?d:(d&&Array.isArray(d.audit)?d.audit:[]))).catch(()=>setRows([]));
   },[name]);
   const titles={Reports:['Election Reports','Generate official PDF, Excel and printed reports'], 'Audit Logs':['Audit Logs','Tamper-evident administrative activity'],Settings:['Settings','Election system configuration']};
@@ -532,6 +572,23 @@ function GenericPage({ name }) {
     ['voter-turnout','Voter turnout'],
     ['election-audit','Election audit'],
   ];
+  const toggleDevelopmentMode=async()=>{
+    const developmentMode=!settings.developmentMode;
+    const confirmation=developmentMode
+      ?'Enable Development Mode? Only elections explicitly marked as test elections will be eligible for deletion regardless of status.'
+      :'Disable Development Mode? Published and certified election deletion protections will be restored.';
+    if(!window.confirm(confirmation))return;
+    setSettingsSaving(true);
+    setSettingsError('');
+    try {
+      const updated=await api('/api/settings',{method:'PUT',body:JSON.stringify({developmentMode})});
+      setSettings(updated);
+    } catch(error) {
+      setSettingsError(error.message);
+    } finally {
+      setSettingsSaving(false);
+    }
+  };
   const generateReport=async(type,format)=>{
     const printWindow=format==='pdf'||format==='print'?window.open('about:blank','_blank'):null;
     if((format==='pdf'||format==='print')&&!printWindow){
@@ -576,7 +633,7 @@ function GenericPage({ name }) {
     }
   };
   return <><PageHeader title={titles[name]?.[0]||name} subtitle={titles[name]?.[1]}/><section className="panel">
-    {name==='Reports'?<>{reportError&&<div className="alert error" role="alert">{reportError}</div>}<div className="report-grid">{reportTypes.map(([type,title])=><article className="report-card" key={type}><div className="report-card-title"><FileText/><b>{title}</b></div><div className="report-card-actions"><button disabled={reportBusy} onClick={()=>generateReport(type,'pdf')}>PDF</button><button disabled={reportBusy} onClick={()=>generateReport(type,'csv')}>Excel</button><button disabled={reportBusy} onClick={()=>generateReport(type,'print')}>Print</button></div></article>)}</div></>:name==='Settings'?<div className="settings-grid"><label>Association name<input value="LOFA STUDENTS ASSOCIATION" readOnly/></label><label>Live results visibility<select><option>Committee and public</option><option>Committee only</option></select></label><label>Default position selection<select><option>One candidate per position</option><option>Multiple candidates per position</option></select></label><button className="primary">Save Settings</button></div>:<DataTable columns={['time','actor','action','type']} rows={rows}/>}
+    {name==='Reports'?<>{reportError&&<div className="alert error" role="alert">{reportError}</div>}<div className="report-grid">{reportTypes.map(([type,title])=><article className="report-card" key={type}><div className="report-card-title"><FileText/><b>{title}</b></div><div className="report-card-actions"><button disabled={reportBusy} onClick={()=>generateReport(type,'pdf')}>PDF</button><button disabled={reportBusy} onClick={()=>generateReport(type,'csv')}>Excel</button><button disabled={reportBusy} onClick={()=>generateReport(type,'print')}>Print</button></div></article>)}</div></>:name==='Settings'?<>{settingsError&&<div className="alert error settings-error" role="alert">{settingsError}</div>}<div className="settings-grid"><label>Association name<input value="LOFA STUDENTS ASSOCIATION" readOnly/></label><label>Live results visibility<select><option>Committee and public</option><option>Committee only</option></select></label><label>Default position selection<select><option>One candidate per position</option><option>Multiple candidates per position</option></select></label><button className="primary">Save Settings</button></div><section className="development-mode-card"><div className="development-mode-controls"><h3>Development Mode</h3><span className="development-mode-label">{settings.developmentMode?'Enabled':'Disabled'}</span><button className={`development-mode-toggle ${settings.developmentMode?'enabled':''}`} type="button" role="switch" aria-checked={settings.developmentMode} disabled={settingsLoading||settingsSaving} onClick={toggleDevelopmentMode}>{settingsLoading?'Loading...':settingsSaving?'Saving...':settings.developmentMode?'ON':'OFF'}</button></div><p>Allows the administrator to delete test elections regardless of their status during system development and testing.</p><small>Only elections explicitly marked as test elections can bypass published or certified election protections.</small></section></>:<DataTable columns={['time','actor','action','type']} rows={rows}/>}
   </section></>;
 }
 
@@ -877,34 +934,141 @@ function PublicContact() {
   </section></main><PublicFooter/></>;
 }
 
+const fetchContactMessages=async()=>{
+  const data=await api('/api/contact-messages');
+  return Array.isArray(data)?data:[];
+};
+
 function ContactMessages() {
   const [messages,setMessages]=useState([]);
+  const [selectedId,setSelectedId]=useState(null);
+  const [openMenuId,setOpenMenuId]=useState(null);
+  const [search,setSearch]=useState('');
+  const [statusFilter,setStatusFilter]=useState('all');
+  const [fromDate,setFromDate]=useState('');
+  const [toDate,setToDate]=useState('');
+  const [page,setPage]=useState(1);
   const [error,setError]=useState('');
   const [loading,setLoading]=useState(true);
+  const [savingId,setSavingId]=useState(null);
+  const pageSize=8;
+  const refresh=useCallback(async({showLoading=true}={})=>{
+    if(showLoading)setLoading(true);
+    try {
+      setMessages(await fetchContactMessages());
+      setError('');
+    } catch(err) {
+      setError(err.message);
+    } finally {
+      setLoading(false);
+    }
+  },[]);
   useEffect(()=>{
     let active=true;
-    api('/api/contact-messages')
-      .then(data=>{if(active){setMessages(Array.isArray(data)?data:[]);setError('');}})
+    fetchContactMessages()
+      .then(data=>{if(active){setMessages(data);setError('');}})
       .catch(err=>{if(active)setError(err.message);})
       .finally(()=>{if(active)setLoading(false);});
     return()=>{active=false;};
   },[]);
-  const markRead=id=>api(`/api/contact-messages/${id}/read`,{method:'PUT'})
-    .then(()=>{setMessages(items=>items.map(item=>item.id===id?{...item,readAt:new Date().toISOString()}:item));setError('');})
-    .catch(err=>setError(err.message));
+  const filteredMessages=messages.filter(item=>{
+    const query=search.trim().toLowerCase();
+    const matchesText=!query||[item.name,item.email,item.subject].some(value=>String(value||'').toLowerCase().includes(query));
+    const receivedDate=String(item.createdAt||'').slice(0,10);
+    const matchesStatus=statusFilter==='all'
+      ||(statusFilter==='archived'&&Boolean(item.archivedAt))
+      ||(statusFilter==='unread'&&!item.readAt&&!item.archivedAt)
+      ||(statusFilter==='read'&&Boolean(item.readAt)&&!item.archivedAt);
+    return matchesText&&matchesStatus&&(!fromDate||receivedDate>=fromDate)&&(!toDate||receivedDate<=toDate);
+  });
+  const pageCount=Math.max(1,Math.ceil(filteredMessages.length/pageSize));
+  const pageMessages=filteredMessages.slice((page-1)*pageSize,page*pageSize);
+  const selectedMessage=messages.find(item=>item.id===selectedId)||null;
+  const formatReceived=value=>{
+    const date=new Date(value);
+    return Number.isNaN(date.getTime())?'—':date.toLocaleString();
+  };
+  const performAction=async(message,action)=>{
+    if(action==='delete'&&!window.confirm(`Permanently delete the message from ${safeText(message.name)}? This cannot be undone.`))return;
+    setSavingId(message.id);
+    setError('');
+    setOpenMenuId(null);
+    try {
+      if(action==='delete'){
+        await api(`/api/contact-messages/${message.id}`,{method:'DELETE'});
+        setMessages(items=>items.filter(item=>item.id!==message.id));
+        if(selectedId===message.id)setSelectedId(null);
+      } else {
+        const path=action==='read'?`/api/contact-messages/${message.id}/read`
+          :action==='unread'?`/api/contact-messages/${message.id}/unread`
+          :`/api/contact-messages/${message.id}/archive`;
+        const body=action==='archive'?JSON.stringify({archived:!message.archivedAt}):undefined;
+        const updated=await api(path,{method:'PUT',...(body?{body}:{})});
+        setMessages(items=>items.map(item=>item.id===message.id?updated:item));
+      }
+    } catch(err) {
+      setError(err.message);
+    } finally {
+      setSavingId(null);
+    }
+  };
+  const unreadCount=messages.filter(item=>!item.readAt&&!item.archivedAt).length;
+  const respondedCount=messages.filter(item=>item.archivedAt).length;
+  const actionMenu=(item)=><div className="contact-row-menu">
+    <button className="contact-menu-trigger" type="button" aria-label={`Actions for ${safeText(item.subject)}`} aria-expanded={openMenuId===item.id} onClick={event=>{event.stopPropagation();setOpenMenuId(openMenuId===item.id?null:item.id);}}><MoreVertical/></button>
+    {openMenuId===item.id&&<div className="contact-menu-popover" role="menu">
+      <button type="button" role="menuitem" onClick={()=>{setSelectedId(item.id);setOpenMenuId(null);}}><MailOpen/>View Message</button>
+      <button type="button" role="menuitem" onClick={()=>performAction(item,item.readAt?'unread':'read')}><CheckCheck/>{item.readAt?'Mark as Unread':'Mark as Read'}</button>
+      <button type="button" role="menuitem" onClick={()=>performAction(item,'archive')}><Archive/>{item.archivedAt?'Unarchive':'Archive'}</button>
+      <button className="danger" type="button" role="menuitem" onClick={()=>performAction(item,'delete')}><Trash2/>Delete</button>
+    </div>}
+  </div>;
   return <>
-    <PageHeader title="Contact Messages" subtitle="Messages submitted through the public contact form"/>
+    <PageHeader title="Contact Messages" subtitle="Manage messages submitted through the public contact form"/>
     {error&&<div className="alert error">{error}</div>}
-    {loading?<section className="panel"><p>Loading messages...</p></section>
-      : messages.length?messages.map(item=><article className={`panel contact-message ${item.readAt?'read':''}`} key={item.id}>
-        <div className="contact-message-head">
-          <div><h2>{safeText(item.subject)}</h2><p>{safeText(item.name)} · <a href={`mailto:${encodeURIComponent(safeText(item.email))}`}>{safeText(item.email)}</a></p></div>
-          <span className={`badge ${item.readAt?'approved':'pending'}`}>{item.readAt?'Read':'New'}</span>
-        </div>
-        <p className="contact-message-body">{safeText(item.message)}</p>
-        <div className="contact-message-foot"><small>{safeText(item.createdAt)}</small>{!item.readAt&&<button className="secondary" onClick={()=>markRead(item.id)}>Mark as read</button>}</div>
-      </article>)
-      :<section className="panel empty-state"><Mail/><h3>No contact messages yet</h3><p>Messages submitted by the public will appear here.</p></section>}
+    <div className="contact-summary-grid">
+      <article className="contact-summary-card"><span className="contact-summary-icon navy"><Inbox/></span><div><small>Total Messages</small><strong>{messages.length}</strong></div></article>
+      <article className="contact-summary-card"><span className="contact-summary-icon orange"><Mail/></span><div><small>Unread Messages</small><strong>{unreadCount}</strong></div></article>
+      <article className="contact-summary-card" title="Messages archived as handled"><span className="contact-summary-icon green"><CheckCheck/></span><div><small>Responded Messages</small><strong>{respondedCount}</strong></div></article>
+    </div>
+    <section className="panel contact-inbox-panel">
+      <div className="contact-toolbar">
+        <label className="contact-search"><Search/><input aria-label="Search contact messages" placeholder="Search name, email, or subject" value={search} onChange={event=>{setPage(1);setSearch(event.target.value);}}/></label>
+        <label className="contact-filter"><span>Status</span><select aria-label="Filter by message status" value={statusFilter} onChange={event=>{setPage(1);setStatusFilter(event.target.value);}}><option value="all">All messages</option><option value="unread">Unread</option><option value="read">Read</option><option value="archived">Archived</option></select></label>
+        <label className="contact-date-filter"><span>From</span><input aria-label="Received from date" type="date" value={fromDate} onChange={event=>{setPage(1);setFromDate(event.target.value);}}/></label>
+        <label className="contact-date-filter"><span>To</span><input aria-label="Received to date" type="date" value={toDate} onChange={event=>{setPage(1);setToDate(event.target.value);}}/></label>
+        <button className="secondary contact-refresh" type="button" onClick={refresh} disabled={loading}><RefreshCw className={loading?'spinning':''}/>Refresh</button>
+      </div>
+      <div className="contact-workspace">
+        <section className="contact-list">
+          <div className="contact-list-heading"><div><h2>Inbox</h2><span>{filteredMessages.length} message{filteredMessages.length===1?'':'s'}</span></div></div>
+          {loading?<div className="contact-empty">Loading messages...</div>:<div className="contact-table-wrap"><table className="contact-table">
+            <thead><tr><th>Sender</th><th>Email</th><th>Subject</th><th>Date received</th><th>Status</th><th>Actions</th></tr></thead>
+            <tbody>{pageMessages.length?pageMessages.map(item=><tr className={`${item.readAt?'':'unread'} ${selectedId===item.id?'selected':''}`} key={item.id} onClick={()=>setSelectedId(item.id)}>
+              <td data-label="Sender"><strong>{safeText(item.name)}</strong></td>
+              <td data-label="Email"><a href={`mailto:${encodeURIComponent(safeText(item.email))}`} onClick={event=>event.stopPropagation()}>{safeText(item.email)}</a></td>
+              <td data-label="Subject"><button className="contact-subject" type="button" onClick={event=>{event.stopPropagation();setSelectedId(item.id);}}>{safeText(item.subject)}</button></td>
+              <td data-label="Date received">{formatReceived(item.createdAt)}</td>
+              <td data-label="Status"><span className={`contact-status ${item.archivedAt?'archived':item.readAt?'read':'unread'}`}>{item.archivedAt?'Archived':item.readAt?'Read':'Unread'}</span></td>
+              <td data-label="Actions" onClick={event=>event.stopPropagation()}>{actionMenu(item)}</td>
+            </tr>):<tr><td className="contact-empty" colSpan="6">{messages.length?'No messages match these filters.':'No contact messages yet.'}</td></tr>}</tbody>
+          </table></div>}
+          <div className="contact-pagination"><span>Page {page} of {pageCount}</span><div><button className="secondary" type="button" aria-label="Previous page" disabled={page<=1} onClick={()=>setPage(value=>Math.max(1,value-1))}><ChevronLeft/>Previous</button><button className="secondary" type="button" aria-label="Next page" disabled={page>=pageCount} onClick={()=>setPage(value=>Math.min(pageCount,value+1))}>Next<ChevronRight/></button></div></div>
+        </section>
+        <aside className="contact-details">
+          {selectedMessage?<><div className="contact-details-heading"><div><span>MESSAGE DETAILS</span><h2>{safeText(selectedMessage.subject)}</h2></div><button className="contact-close-details" aria-label="Close message details" type="button" onClick={()=>setSelectedId(null)}><X/></button></div>
+            <span className={`contact-status ${selectedMessage.archivedAt?'archived':selectedMessage.readAt?'read':'unread'}`}>{selectedMessage.archivedAt?'Archived':selectedMessage.readAt?'Read':'Unread'}</span>
+            <dl className="contact-sender-details"><div><dt>From</dt><dd>{safeText(selectedMessage.name)}</dd></div><div><dt>Email</dt><dd><a href={`mailto:${encodeURIComponent(safeText(selectedMessage.email))}`}>{safeText(selectedMessage.email)}</a></dd></div><div><dt>Date received</dt><dd>{formatReceived(selectedMessage.createdAt)}</dd></div></dl>
+            <div className="contact-full-message"><h3>Message</h3><p>{safeText(selectedMessage.message)}</p></div>
+            <div className="contact-detail-actions">
+              <button className="secondary" type="button" disabled={savingId===selectedMessage.id} onClick={()=>performAction(selectedMessage,selectedMessage.readAt?'unread':'read')}><CheckCheck/>{selectedMessage.readAt?'Mark as Unread':'Mark as Read'}</button>
+              <button className="secondary" type="button" disabled={savingId===selectedMessage.id} onClick={()=>performAction(selectedMessage,'archive')}><Archive/>{selectedMessage.archivedAt?'Unarchive':'Archive'}</button>
+              <button className="danger-button" type="button" disabled={savingId===selectedMessage.id} onClick={()=>performAction(selectedMessage,'delete')}><Trash2/>Delete</button>
+            </div>
+          </>:<div className="contact-details-empty"><MailOpen/><h3>Message details</h3><p>Select a message to view the sender and full message.</p></div>}
+        </aside>
+      </div>
+    </section>
   </>;
 }
 
