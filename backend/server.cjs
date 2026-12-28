@@ -205,6 +205,7 @@ const state = {
 
 const nextMemberId = () => state.members.reduce((maxId, member) => Math.max(maxId, Number(member.id) || 0), 0) + 1;
 const nextCandidateId = () => state.candidates.reduce((maxId, candidate) => Math.max(maxId, Number(candidate.id) || 0), 0) + 1;
+const nextElectionId = () => state.elections.reduce((maxId, election) => Math.max(maxId, Number(election.id) || 0), 0) + 1;
 const candidateWithoutDocumentData = candidate => ({
   ...candidate,
   documents: (candidate.documents || []).map(({ data, ...document }) => document),
@@ -903,7 +904,7 @@ app.delete('/api/positions/:id', auth(['admin', 'superadmin']), (req, res) => {
 
 app.get('/api/elections', auth(['admin', 'superadmin', 'committee']), (_req, res) => res.json(state.elections));
 app.post('/api/elections', auth(['admin', 'superadmin']), (req, res) => {
-  const election = { id: state.elections.length + 1, name: req.body.name, startDate: req.body.startDate, endDate: req.body.endDate, status: req.body.status || 'Draft', positions: req.body.positions || state.positions.map(p => p.id), liveVisible: true, certified: false, published: false };
+  const election = { id: nextElectionId(), name: req.body.name, startDate: req.body.startDate, endDate: req.body.endDate, status: req.body.status || 'Draft', positions: req.body.positions || state.positions.map(p => p.id), liveVisible: true, certified: false, published: false };
   state.elections.push(election);
   audit(`Election created: ${election.name}`, req.user.name);
   persistState();
@@ -917,6 +918,79 @@ app.put('/api/elections/:id', auth(['admin', 'superadmin']), (req, res) => {
   persistState();
   io.emit('election-update', state.elections[i]);
   res.json(state.elections[i]);
+});
+app.post('/api/elections/:id/unpublish', auth(['superadmin']), (req, res) => {
+  const election = state.elections.find(item => item.id === Number(req.params.id));
+  if (!election) return res.status(404).json({ error: 'Election not found' });
+  if (!election.published) return res.status(409).json({ error: 'This election is not currently published.' });
+  election.published = false;
+  election.status = election.certified ? 'Certified' : 'Closed';
+  election.unpublishedAt = now();
+  audit(`Final results unpublished: ${election.name}`, req.user.name);
+  persistState();
+  io.emit('final-results-unpublished', election);
+  res.json(election);
+});
+app.post('/api/elections/:id/duplicate', auth(['admin', 'superadmin']), (req, res) => {
+  const original = state.elections.find(item => item.id === Number(req.params.id));
+  if (!original) return res.status(404).json({ error: 'Election not found' });
+  const duplicate = {
+    ...original,
+    id: nextElectionId(),
+    name: `${original.name} (Copy)`,
+    positions: [...(original.positions || [])],
+    status: 'Draft',
+    liveVisible: false,
+    certified: false,
+    certifiedAt: null,
+    published: false,
+    publishedAt: null,
+    finalized: false,
+    finalizedAt: null,
+    unpublishedAt: null,
+  };
+  state.elections.push(duplicate);
+  audit(`Election duplicated: ${original.name} -> ${duplicate.name}`, req.user.name);
+  persistState();
+  res.status(201).json(duplicate);
+});
+app.get('/api/elections/:id/export', auth(['admin', 'superadmin']), (req, res) => {
+  const election = state.elections.find(item => item.id === Number(req.params.id));
+  if (!election) return res.status(404).json({ error: 'Election not found' });
+  const csvEscape = value => `"${String(value ?? '').replaceAll('"', '""')}"`;
+  const positions = (election.positions || []).map(id => state.positions.find(position => position.id === id)?.name || `Position ${id}`);
+  const ballotCount = state.ballots.filter(ballot => ballot.electionId === election.id).length;
+  const csv = [
+    ['Field', 'Value'],
+    ['Election ID', election.id],
+    ['Election name', election.name],
+    ['Status', election.status],
+    ['Opening', election.startDate],
+    ['Closing', election.endDate],
+    ['Positions', positions.join('; ')],
+    ['Ballots submitted', ballotCount],
+    ['Certified', Boolean(election.certified)],
+    ['Published', Boolean(election.published)],
+  ].map(row => row.map(csvEscape).join(',')).join('\r\n');
+  res.setHeader('Content-Type', 'text/csv; charset=utf-8');
+  res.setHeader('Content-Disposition', `attachment; filename="election-${election.id}-record.csv"`);
+  res.send(csv);
+});
+app.delete('/api/elections/:id', auth(['admin', 'superadmin']), (req, res) => {
+  const index = state.elections.findIndex(item => item.id === Number(req.params.id));
+  if (index < 0) return res.status(404).json({ error: 'Election not found' });
+  const election = state.elections[index];
+  if (election.status !== 'Draft' || election.published || election.certified) {
+    return res.status(409).json({ error: 'Only draft elections that have not been certified or published can be deleted.' });
+  }
+  if (
+    state.ballots.some(ballot => ballot.electionId === election.id) ||
+    state.authorizations.some(authorization => authorization.electionId === election.id)
+  ) return res.status(409).json({ error: 'An election with voting activity cannot be deleted.' });
+  state.elections.splice(index, 1);
+  audit(`Draft election deleted: ${election.name}`, req.user.name);
+  persistState();
+  res.status(204).end();
 });
 
 app.get('/api/election-schedules', auth(['admin', 'superadmin', 'committee']), (_req, res) => res.json(schedulesWithCurrentStatus()));

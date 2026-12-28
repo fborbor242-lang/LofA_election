@@ -89,8 +89,8 @@ function Modal({ title, onClose, children }) {
   return <div className="modal-backdrop"><div className="modal"><div className="modal-head"><h3>{title}</h3><button className="icon-button" onClick={onClose}><X /></button></div>{children}</div></div>;
 }
 
-function PageHeader({ title, subtitle, action }) {
-  return <div className="page-header"><div><h1>{title}</h1>{subtitle && <p>{subtitle}</p>}</div>{action}</div>;
+function PageHeader({ title, subtitle, action, className = '' }) {
+  return <div className={`page-header ${className}`}><div><h1>{title}</h1>{subtitle && <p>{subtitle}</p>}</div>{action}</div>;
 }
 
 function Dashboard({ setPage }) {
@@ -125,7 +125,7 @@ function Dashboard({ setPage }) {
 function DataTable({ columns, rows, empty = 'No records found' }) {
   const safeRows = Array.isArray(rows) ? rows : [];
   return <div className="table-wrap"><table><thead><tr>{columns.map(c => <th key={c}>{c}</th>)}</tr></thead><tbody>
-    {safeRows.length ? safeRows.map((row, i) => <tr key={row?.id || i}>{columns.map(c => <td key={c}>{row?.[c] ?? '—'}</td>)}</tr>) : <tr><td className="empty" colSpan={columns.length}>{empty}</td></tr>}
+    {safeRows.length ? safeRows.map((row, i) => <tr key={row?.id || i}>{columns.map(c => <td key={c} data-label={c}>{row?.[c] ?? '—'}</td>)}</tr>) : <tr><td className="empty" colSpan={columns.length}>{empty}</td></tr>}
   </tbody></table></div>;
 }
 
@@ -366,6 +366,47 @@ function Elections() {
   };
   const submit=e=>{e.preventDefault();api('/api/elections',{method:'POST',body:JSON.stringify(form)}).then(()=>{setOpen(false);load()})};
   const changeStatus=(e,status)=>api(`/api/elections/${e.id}`,{method:'PUT',body:JSON.stringify({status})}).then(load);
+  const electionAction=async(election,action)=>{
+    const prompts={
+      unpublish:`Unpublish final results for "${safeText(election.name)}"?`,
+      duplicate:`Create a draft copy of "${safeText(election.name)}"?`,
+      delete:`Delete draft election "${safeText(election.name)}"?`,
+    };
+    if(prompts[action]&&!window.confirm(prompts[action]))return;
+    try {
+      if(action==='download'){
+        const token=localStorage.getItem('lofa-token')||sessionStorage.getItem('lofa-token');
+        const response=await fetch(`${API}/api/elections/${election.id}/export`,{
+          headers:token?{Authorization:`Bearer ${token}`}:{},
+          credentials:'include',
+        });
+        if(!response.ok){
+          let message='Could not download election record.';
+          try{const data=await response.json();if(data.error)message=data.error;}catch{}
+          throw new Error(message);
+        }
+        const blob=await response.blob();
+        const objectUrl=URL.createObjectURL(blob);
+        const link=document.createElement('a');
+        link.href=objectUrl;
+        link.download=`election-${election.id}-record.csv`;
+        document.body.appendChild(link);
+        link.click();
+        link.remove();
+        window.setTimeout(()=>URL.revokeObjectURL(objectUrl),60000);
+        return;
+      }
+      const routes={
+        unpublish:{path:`/api/elections/${election.id}/unpublish`,method:'POST'},
+        duplicate:{path:`/api/elections/${election.id}/duplicate`,method:'POST'},
+        delete:{path:`/api/elections/${election.id}`,method:'DELETE'},
+      };
+      await api(routes[action].path,{method:routes[action].method});
+      await load();
+    } catch(error) {
+      alert(error.message);
+    }
+  };
   const hasSavedSchedule=stage=>stage==='election'
     ? Boolean(scheduleForms[stage]?.openDate||scheduleForms[stage]?.closeDate||(schedules?.[stage]?.status&&schedules[stage].status!=='Draft'))
     : Boolean(scheduleForms[stage]?.openDate&&scheduleForms[stage]?.closeDate);
@@ -381,7 +422,7 @@ function Elections() {
   const scheduleRecord=(stage,title)=>{
     if(!hasSavedSchedule(stage))return null;
     const current=scheduleForms[stage]||{};
-    return <section className="panel schedule-record" key={`${stage}-record`}><div className="panel-title"><h3>{title} RECORD</h3></div><DataTable columns={['status','opening','closing','timezone','actions']} rows={[{
+    return <section className="panel schedule-record" key={`${stage}-record`}><PageHeader title={`${title} RECORD`} subtitle="LOFA STUDENTS ASSOCIATION · OFFICIAL ELECTION RECORD" className="record-table-heading"/><DataTable columns={['status','opening','closing','timezone','actions']} rows={[{
       status:<span className={`badge ${statusClass(schedules?.[stage]?.status)}`}>{safeText(schedules?.[stage]?.status)}</span>,
       opening:`${safeText(current.openDate)} ${safeText(current.openTime)}`,
       closing:`${safeText(current.closeDate)} ${safeText(current.closeTime)}`,
@@ -397,7 +438,7 @@ function Elections() {
     {scheduleRecord('candidate','CANDIDATE REGISTRATION SCHEDULE')}
     {scheduleCard('election','ELECTION PREPARATION AND SCHEDULE')}
     {scheduleRecord('election','ELECTION PREPARATION AND SCHEDULE')}
-    <section className="panel"><div className="panel-title"><h3>ELECTION RECORDS</h3></div><DataTable columns={['name','status','startDate','endDate','actions']} rows={rows.map(r=>({...r,status:<span className={`status ${statusClass(r.status)}`}>{safeText(r.status)}</span>,actions:<div className="row-actions">{r.status==='Draft'&&<button onClick={()=>changeStatus(r,'Upcoming')}>Activate</button>}{r.status==='Upcoming'&&<button onClick={()=>changeStatus(r,'Open')}>Open Voting</button>}{r.status==='Open'&&<button onClick={()=>changeStatus(r,'Closed')}>Close Voting</button>}{r.status==='Closed'&&<button onClick={()=>api(`/api/elections/${r.id}/certify`,{method:'POST'}).then(load)}>Certify</button>}{r.status==='Certified'&&<button onClick={()=>api(`/api/elections/${r.id}/publish`,{method:'POST'}).then(load)}>Publish</button>}</div>}))}/></section>{open&&<Modal title="Create Election" onClose={()=>setOpen(false)}><form className="form-grid" onSubmit={submit}><label className="span-2">Election name<input value={form.name} onChange={e=>setForm({...form,name:e.target.value})} required/></label><label>Start date & time<input type="datetime-local" value={form.startDate} onChange={e=>setForm({...form,startDate:e.target.value})} required/></label><label>Closing date & time<input type="datetime-local" value={form.endDate} onChange={e=>setForm({...form,endDate:e.target.value})} required/></label><div className="form-actions"><button type="button" className="secondary" onClick={()=>setOpen(false)}>Cancel</button><button className="primary">Create Election</button></div></form></Modal>}</>;
+    <section className="panel election-record-panel"><PageHeader title="ELECTION RECORDS" subtitle="LOFA STUDENTS ASSOCIATION | OFFICIAL ELECTION RECORDS" className="record-table-heading"/><DataTable columns={['name','status','startDate','endDate','actions']} rows={rows.map(election=>({...election,status:<span className={`status ${statusClass(election.status)}`}>{safeText(election.status)}</span>,actions:<div className="row-actions election-record-actions">{election.status==='Published'&&<button className="schedule-cancel-button" onClick={()=>electionAction(election,'unpublish')}>Unpublish</button>}<button onClick={()=>electionAction(election,'download')}>Download</button><button onClick={()=>electionAction(election,'duplicate')}>Duplicate</button><button className="reject-button" onClick={()=>electionAction(election,'delete')}>Delete</button></div>}))}/></section>{open&&<Modal title="Create Election" onClose={()=>setOpen(false)}><form className="form-grid" onSubmit={submit}><label className="span-2">Election name<input value={form.name} onChange={e=>setForm({...form,name:e.target.value})} required/></label><label>Start date & time<input type="datetime-local" value={form.startDate} onChange={e=>setForm({...form,startDate:e.target.value})} required/></label><label>Closing date & time<input type="datetime-local" value={form.endDate} onChange={e=>setForm({...form,endDate:e.target.value})} required/></label><div className="form-actions"><button type="button" className="secondary" onClick={()=>setOpen(false)}>Cancel</button><button className="primary">Create Election</button></div></form></Modal>}</>;
 }
 
 function Ballot() {

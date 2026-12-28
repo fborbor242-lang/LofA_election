@@ -435,5 +435,59 @@ test('health and public candidates endpoints work', async t => {
   });
   assert.equal(deletedRegistrationSchedule.status, 200);
   assert.equal((await deletedRegistrationSchedule.json()).status, 'Draft');
+
+  const createdElection = await request('/api/elections', {
+    method: 'POST',
+    token: loginBody.token,
+    body: { name: 'Election Records Test', startDate: '2027-01-01', endDate: '2027-01-02' },
+  });
+  assert.equal(createdElection.status, 201);
+  const createdElectionBody = await createdElection.json();
+  const electionExport = await request(`/api/elections/${createdElectionBody.id}/export`, { token: loginBody.token });
+  assert.equal(electionExport.status, 200);
+  assert.match(electionExport.headers.get('content-type'), /text\/csv/);
+  assert.match(await electionExport.text(), /Election Records Test/);
+
+  const duplicatedElection = await request(`/api/elections/${createdElectionBody.id}/duplicate`, {
+    method: 'POST',
+    token: loginBody.token,
+  });
+  assert.equal(duplicatedElection.status, 201);
+  const duplicatedElectionBody = await duplicatedElection.json();
+  assert.notEqual(duplicatedElectionBody.id, createdElectionBody.id);
+  assert.equal(duplicatedElectionBody.status, 'Draft');
+  assert.equal(duplicatedElectionBody.published, false);
+  assert.equal(duplicatedElectionBody.certified, false);
+  assert.equal((await request(`/api/elections/${duplicatedElectionBody.id}`, {
+    method: 'DELETE',
+    token: loginBody.token,
+  })).status, 204);
+  assert.equal((await request(`/api/elections/${createdElectionBody.id}`, {
+    method: 'DELETE',
+    token: loginBody.token,
+  })).status, 204);
+
+  const publishedElection = await request('/api/elections', {
+    method: 'POST',
+    token: loginBody.token,
+    body: { name: 'Published Election Test', startDate: '2027-01-01', endDate: '2027-01-02' },
+  }).then(response => response.json());
+  await request(`/api/elections/${publishedElection.id}`, {
+    method: 'PUT',
+    token: loginBody.token,
+    body: { status: 'Published', published: true, certified: true },
+  });
+  const unpublishedElection = await request(`/api/elections/${publishedElection.id}/unpublish`, {
+    method: 'POST',
+    token: loginBody.token,
+  });
+  assert.equal(unpublishedElection.status, 200);
+  const unpublishedElectionBody = await unpublishedElection.json();
+  assert.equal(unpublishedElectionBody.published, false);
+  assert.equal(unpublishedElectionBody.status, 'Certified');
+  assert.equal((await request(`/api/elections/${publishedElection.id}`, {
+    method: 'DELETE',
+    token: loginBody.token,
+  })).status, 409);
 });
 
