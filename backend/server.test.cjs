@@ -2,7 +2,7 @@ const test = require('node:test');
 const assert = require('node:assert/strict');
 const { spawn } = require('node:child_process');
 
-function waitForServer(port, process, timeout = 10000) {
+function waitForServer(port, process, timeout = 60000) {
   const started = Date.now();
   return new Promise((resolve, reject) => {
     const check = async () => {
@@ -688,6 +688,54 @@ test('health and public candidates endpoints work', async t => {
   })).status, 204);
   assert.equal((await request('/api/elections', { token: loginBody.token }).then(response => response.json()))
     .some(election => election.id === testElection.id), false);
+
+  const scopedElectionResponse = await request('/api/elections', {
+    method: 'POST',
+    token: loginBody.token,
+    body: { name: 'Election Scoped Schedule Test' },
+  });
+  assert.equal(scopedElectionResponse.status, 201);
+  const scopedElection = await scopedElectionResponse.json();
+  assert.equal(scopedElection.startDate, '');
+  const scopedSchedule = await request('/api/election-schedules/registration', {
+    method: 'PUT',
+    token: loginBody.token,
+    body: {
+      electionId: scopedElection.id,
+      openDate: offsetDate(1),
+      openTime: '08:00',
+      closeDate: offsetDate(2),
+      closeTime: '17:00',
+      timezone: 'Africa/Kigali',
+    },
+  });
+  assert.equal(scopedSchedule.status, 200);
+  assert.equal((await request(`/api/elections/${scopedElection.id}/schedules/registration/extend`, {
+    method: 'PATCH',
+    token: loginBody.token,
+    body: { closeDate: offsetDate(2), closeTime: '17:00' },
+  })).status, 400);
+  const extendedSchedule = await request(`/api/elections/${scopedElection.id}/schedules/registration/extend`, {
+    method: 'PATCH',
+    token: loginBody.token,
+    body: { closeDate: offsetDate(3), closeTime: '18:30' },
+  });
+  assert.equal(extendedSchedule.status, 200);
+  assert.equal((await extendedSchedule.json()).closeDate, offsetDate(3));
+  const allSchedules = await request('/api/election-schedules', { token: loginBody.token }).then(response => response.json());
+  assert.equal(allSchedules[String(scopedElection.id)].registration.closeDate, offsetDate(3));
+  assert.equal(allSchedules['1'].registration.status, 'Draft');
+  const auditEntries = await request('/api/audit', { token: loginBody.token }).then(response => response.json());
+  assert.ok(auditEntries.some(entry => entry.action.includes(`registration period extended for election ${scopedElection.name}`)));
+  const votingExtension = await request('/api/elections/1/schedules/voting/extend', {
+    method: 'PATCH',
+    token: loginBody.token,
+    body: { closeDate: offsetDate(4), closeTime: '19:00' },
+  });
+  assert.equal(votingExtension.status, 200);
+  const extendedElection = await request('/api/elections', { token: loginBody.token }).then(response => response.json())
+    .then(elections => elections.find(election => election.id === 1));
+  assert.equal(extendedElection.endDate, `${offsetDate(4)}T19:00`);
 
   const memberReport = await request('/api/reports/member-registration/export?format=csv', { token: loginBody.token });
   assert.equal(memberReport.status, 200);

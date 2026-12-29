@@ -25,7 +25,11 @@ Development administrator login:
 - Email: `admin@lofa.org`
 - Password: `Admin@123`
 
-Only administrators can sign in. Members register during the administrator-scheduled registration period, then use their registered email, Membership ID and date of birth to apply as a candidate or vote. The public candidate identity form is shown only while candidate registration is open, and applications can be tracked by their generated application ID. Candidate applications can include a party name, party logo and candidate photo; images are shown publicly only after approval. Candidate supporting documents are stored with application state for authenticated downloads. Election records can be exported as CSV or opened as print-ready reports, and certified results can be republished after being unpublished. Schedule dates and times use Rwanda time (`Africa/Kigali`).
+Only administrators can sign in. Create an election by name, then schedule member registration, candidate registration, and voting for that election. Each stage opens and closes automatically in Rwanda time (`Africa/Kigali`). The next stage can be scheduled after the prior stage closes. Saving a voting schedule sets that election's voting window; no separate finalization action is needed. Schedule extensions update the selected election's deadline and are recorded in the audit history.
+
+Members register during the selected election's registration period, then use their registered email, Membership ID and date of birth to apply as a candidate or vote. Applications and ballots are tied to the selected election. Candidate applications can include a party name, party logo and candidate photo; images are shown publicly only after approval. Candidate supporting documents are stored with application state for authenticated downloads. Election records can be exported as CSV or opened as print-ready reports, and certified results can be republished after being unpublished.
+
+On the next deployment with an existing persisted application snapshot, a one-time migration clears application records, election schedules, voting activity, contacts, notifications and audit entries while preserving administrator accounts and reusable position definitions. The migration records its version in the persisted snapshot so it does not repeat on later restarts.
 
 Change the development password in production.
 

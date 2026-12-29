@@ -175,10 +175,11 @@ function CandidateImagePreview({ document, alt, kind, onClick, fallbackLabel }) 
 function Members() {
   const [rows, setRows] = useState([]), [q, setQ] = useState(''), [open, setOpen] = useState(false);
   const [editing, setEditing] = useState(null), [error, setError] = useState('');
+  const [openRegistrationElections,setOpenRegistrationElections]=useState([]);
   const [submitting, setSubmitting] = useState(false);
-  const emptyForm={ name:'', membershipId:'', gender:'', dateOfBirth:'', phone:'', email:'', county:'', district:'', institution:'', course:'', year:'', status:'Approved' };
+  const emptyForm={ name:'', membershipId:'', gender:'', dateOfBirth:'', phone:'', email:'', county:'', district:'', institution:'', course:'', year:'', status:'Approved', electionId:'' };
   const load = () => api(`/api/members?q=${encodeURIComponent(q)}`).then(data => setRows(Array.isArray(data) ? data : [])).catch(() => setRows([]));
-  useEffect(() => { load(); }, []);
+  useEffect(() => { load();api('/api/public/timetable').then(data=>setOpenRegistrationElections((data.elections||[]).filter(election=>election.schedules?.registration?.status==='Open'))).catch(()=>setOpenRegistrationElections([])); }, []);
   const [form, setForm] = useState(emptyForm);
   const submit = e => {
     e.preventDefault();
@@ -186,7 +187,7 @@ function Members() {
     setSubmitting(true);
     const request=editing
       ? api(`/api/members/${editing.id}`,{method:'PUT',body:JSON.stringify(form)})
-      : api('/api/members',{method:'POST',body:JSON.stringify(form)});
+      : api('/api/members',{method:'POST',body:JSON.stringify({...form,electionId:Number(form.electionId)})});
     request.then(()=>{setOpen(false);setEditing(null);setForm(emptyForm);load();})
       .catch(err=>setError(err.message))
       .finally(()=>setSubmitting(false));
@@ -202,7 +203,7 @@ function Members() {
     setError('');
     setOpen(true);
   };
-  const closeModal=()=>{setOpen(false);setEditing(null);setForm(emptyForm);setError('');};
+  const closeModal=()=>{setOpen(false);setEditing(null);setForm({...emptyForm,electionId:openRegistrationElections[0]?String(openRegistrationElections[0].id):''});setError('');};
   const updateStatus=(row,status)=>{
     api(`/api/members/${row.id}`,{method:'PUT',body:JSON.stringify({status})})
       .then(load).catch(err=>alert(err.message));
@@ -240,6 +241,7 @@ function Members() {
     </section>
     {open && <Modal title={editing?'Edit Member':'Register New Member'} onClose={closeModal}><form className="form-grid" onSubmit={submit}>
       {error&&<div className="alert error span-2">{error}</div>}
+      {!editing&&<label className="span-2">Election<select required value={form.electionId} onChange={event=>setForm({...form,electionId:event.target.value})}><option value="">Select an election with open member registration</option>{openRegistrationElections.map(election=><option key={election.id} value={election.id}>{safeText(election.name)}</option>)}</select></label>}
       {[['name','Full name'],['membershipId','Membership ID (optional)']].map(([key,label]) => <label key={key}>{label}<input value={form[key]} onChange={e => setForm({...form,[key]:e.target.value})} required={key !== 'membershipId'} /></label>)}
       <label>Date of birth<input type="date" value={form.dateOfBirth} onChange={e=>setForm({...form,dateOfBirth:e.target.value})} required/></label>
       {['phone','email','county','district','institution','course','year'].map(key=><label key={key}>{({phone:'Phone number',email:'Email address',county:'County',district:'District',institution:'Institution',course:'Course of study',year:'Year of study'})[key]}<input value={form[key]} onChange={e=>setForm({...form,[key]:e.target.value})} required={['phone','email','county','institution'].includes(key)}/></label>)}
@@ -251,18 +253,18 @@ function Members() {
 }
 
 function Candidates() {
-  const [rows,setRows]=useState([]), [positions,setPositions]=useState([]), [open,setOpen]=useState(false);
-  const [form,setForm]=useState({name:'',membershipId:'',positionId:'',phone:'',email:'',partyName:'',biography:'',manifesto:''});
+  const [rows,setRows]=useState([]), [positions,setPositions]=useState([]), [open,setOpen]=useState(false),[candidateElections,setCandidateElections]=useState([]);
+  const [form,setForm]=useState({electionId:'',name:'',membershipId:'',positionId:'',phone:'',email:'',partyName:'',biography:'',manifesto:''});
   const [documents,setDocuments]=useState([]);
   const [partyLogo,setPartyLogo]=useState(null), [candidatePhoto,setCandidatePhoto]=useState(null);
   const [declaration,setDeclaration]=useState(false);
-  const load=()=>Promise.all([api('/api/candidates'),api('/api/positions')]).then(([c,p])=>{setRows(Array.isArray(c)?c:[]);setPositions(Array.isArray(p)?p:[])}).catch(()=>{setRows([]);setPositions([])});
+  const load=()=>Promise.all([api('/api/candidates'),api('/api/positions'),api('/api/public/timetable')]).then(([c,p,timetable])=>{setRows(Array.isArray(c)?c:[]);setPositions(Array.isArray(p)?p:[]);setCandidateElections((timetable.elections||[]).filter(election=>election.schedules?.candidate?.status==='Open'))}).catch(()=>{setRows([]);setPositions([]);setCandidateElections([])});
   useEffect(() => { load(); }, []);
   const submit=e=>{
     e.preventDefault();
     if(!declaration) return alert('You must accept the candidate declaration.');
     const body=new FormData();
-    Object.entries({...form,positionId:Number(form.positionId),declaration:'true'}).forEach(([key,value])=>body.append(key,String(value)));
+    Object.entries({...form,electionId:Number(form.electionId),positionId:Number(form.positionId),declaration:'true'}).forEach(([key,value])=>body.append(key,String(value)));
     Array.from(documents).forEach(file=>body.append('documents',file));
     if(partyLogo)body.append('partyLogo',partyLogo);
     if(candidatePhoto)body.append('candidatePhoto',candidatePhoto);
@@ -310,6 +312,7 @@ function Candidates() {
     <PageHeader title="Candidate Registration" subtitle="Nominate and approve candidates" action={<button className="primary" onClick={()=>setOpen(true)}><Plus/> Add Candidate</button>} />
     <section className="panel"><DataTable columns={['applicationId','name','membershipId','position','partyName','partyLogo','candidatePhoto','status','documents','actions']} rows={rows.map(r=>({...r,applicationId:safeText(r.applicationId)||'—',partyName:safeText(r.partyName)||'—',partyLogo:r.partyLogo?<CandidateImagePreview key={r.partyLogo.url} document={r.partyLogo} alt={`${safeText(r.partyName)||'Party'} logo`} kind="party-logo" fallbackLabel="View logo" onClick={()=>viewDocument(r.partyLogo).catch(err=>alert(err.message))}/>: '—',candidatePhoto:r.candidatePhoto?<CandidateImagePreview key={r.candidatePhoto.url} document={r.candidatePhoto} alt={`${safeText(r.name)} candidate photo`} kind="candidate-photo" fallbackLabel="View photo" onClick={()=>viewDocument(r.candidatePhoto).catch(err=>alert(err.message))}/>: '—',status:<span className={`badge ${statusClass(r.status)}`}>{safeText(r.status)}</span>,documents:Array.isArray(r.documents)&&r.documents.length?<div className="candidate-document-actions">{r.documents.map((d,i)=><button className="document-view-button" key={d.url||i} onClick={()=>viewDocument(d).catch(err=>alert(err.message))}>View Document</button>)}</div>:'—',actions:<select className="candidate-action-select" value="" onChange={e=>setCandidateAction(r,e.target.value)}><option value="">Actions</option><option value="Approved">Approve</option><option value="Rejected">Reject</option><option value="Correction Required">Request Correction</option><option value="Disqualified">Disqualify</option><option value="Delete">Delete Candidate</option></select>}))} /></section>
     {open&&<Modal title="Candidate Nomination" onClose={()=>setOpen(false)}><form className="form-grid" onSubmit={submit}>
+      <label className="span-2">Election<select required value={form.electionId} onChange={event=>setForm({...form,electionId:event.target.value})}><option value="">Select an election with open candidate registration</option>{candidateElections.map(election=><option key={election.id} value={election.id}>{safeText(election.name)}</option>)}</select></label>
       <label>Candidate full name<input value={form.name} onChange={e=>setForm({...form,name:e.target.value})} required/></label>
       <label>Membership ID<input value={form.membershipId} onChange={e=>setForm({...form,membershipId:e.target.value})} required/></label>
       <label>Position<select value={form.positionId} onChange={e=>setForm({...form,positionId:e.target.value})} required><option value="">Select position</option>{positions.map(p=><option value={p?.id} key={p?.id}>{safeText(p?.name)}</option>)}</select></label>
@@ -364,16 +367,29 @@ function Positions() {
 function Elections() {
   const [rows,setRows]=useState([]),[open,setOpen]=useState(false),[form,setForm]=useState({name:'',startDate:'',endDate:'',testOnly:false});
   const [developmentMode,setDevelopmentMode]=useState(false);
-  const [schedules,setSchedules]=useState({registration:{},candidate:{},election:{}});
+  const [schedules,setSchedules]=useState({});
+  const [selectedElectionId,setSelectedElectionId]=useState('');
   const [scheduleForms,setScheduleForms]=useState({registration:{},candidate:{},election:{}});
   const [scheduleFeedback,setScheduleFeedback]=useState({});
   const [scheduleSaving,setScheduleSaving]=useState({});
   const [scheduleEditing,setScheduleEditing]=useState({});
+  const [extensionStage,setExtensionStage]=useState('');
+  const [extensionForm,setExtensionForm]=useState({closeDate:'',closeTime:''});
+  const [extensionError,setExtensionError]=useState('');
+  const [extensionSaving,setExtensionSaving]=useState(false);
   const [scheduleLoadError,setScheduleLoadError]=useState('');
   const scheduleCardRefs=useRef({});
-  const load=()=>api('/api/elections').then(data=>setRows(Array.isArray(data)?data:[])).catch(()=>setRows([]));useEffect(() => { load(); }, []);
+  const load=()=>api('/api/elections').then(data=>setRows(Array.isArray(data)?data:[])).catch(()=>setRows([]));
+  const loadSchedules=()=>api('/api/election-schedules').then(data=>{if(data&&typeof data==='object')setSchedules(data);}).catch(error=>setScheduleLoadError(error.message));
+  useEffect(() => { load();loadSchedules(); }, []);
+  useEffect(()=>{const timer=setInterval(()=>{load();loadSchedules();},30000);return()=>clearInterval(timer);},[]);
   useEffect(()=>{api('/api/settings').then(data=>setDevelopmentMode(data.developmentMode===true)).catch(()=>setDevelopmentMode(false));},[]);
-  useEffect(()=>{api('/api/election-schedules').then(data=>{if(data&&typeof data==='object'){setSchedules(data);setScheduleForms({registration:data.registration||{},candidate:data.candidate||{},election:data.election||{}});setScheduleLoadError('');}}).catch(error=>setScheduleLoadError(error.message))},[]);
+  useEffect(()=>{if(!selectedElectionId&&rows.length)setSelectedElectionId(String(rows[0].id));},[rows,selectedElectionId]);
+  useEffect(()=>{
+    if(!selectedElectionId)return;
+    const current=schedules[String(selectedElectionId)];
+    if(current)setScheduleForms(current);
+  },[selectedElectionId,schedules]);
   const changeSchedule=(stage,field,value)=>{
     setScheduleForms(current=>({...current,[stage]:{...current[stage], [field]:value}}));
     setScheduleFeedback(current=>({...current,[stage]:null}));
@@ -382,15 +398,16 @@ function Elections() {
     setScheduleSaving(current=>({...current,[stage]:true}));
     setScheduleFeedback(current=>({...current,[stage]:null}));
     try {
-      const data=await api(`/api/election-schedules/${stage}`,{method:'PUT',body:JSON.stringify(scheduleForms[stage]||{})});
-      setSchedules(current=>({...current,[stage]:data}));
+      const data=await api(`/api/election-schedules/${stage}`,{method:'PUT',body:JSON.stringify({...scheduleForms[stage],electionId:Number(selectedElectionId)})});
+      setSchedules(current=>({...current,[selectedElectionId]:{...current[selectedElectionId],[stage]:data}}));
       setScheduleForms(current=>({...current,[stage]:data}));
       setScheduleEditing(current=>({...current,[stage]:false}));
-      const label=stage==='registration'?'Member registration':stage==='candidate'?'Candidate registration':'Election preparation';
+      const label=stage==='registration'?'Member registration':stage==='candidate'?'Candidate registration':'Election preparation and voting';
       const message=data.status==='Scheduled'&&data.openDate
         ? `${label} schedule saved. It will open ${data.openDate} at ${data.openTime||'00:00'} (${data.timezone==='Africa/Kigali'?'Rwanda time (Africa/Kigali)':data.timezone||'Rwanda time (Africa/Kigali)'}).`
         : `${label} schedule saved. Status: ${data.status}.`;
       setScheduleFeedback(current=>({...current,[stage]:{message}}));
+      await load();
     } catch(error) {
       setScheduleFeedback(current=>({...current,[stage]:{error:error.message}}));
     } finally {
@@ -403,22 +420,47 @@ function Elections() {
       setScheduleFeedback(current=>({...current,[stage]:{message:'Edit the schedule above, then save the new dates and times.'}}));
       requestAnimationFrame(()=>{
         const card=scheduleCardRefs.current[stage];
+        const details=card?.querySelector('details');
+        if(details)details.open=true;
         card?.scrollIntoView({behavior:'smooth',block:'center'});
         card?.querySelector('input[type="date"]')?.focus({preventScroll:true});
       });
       return;
     }
     const verb=action==='cancel'?'Cancel':action==='delete'?'Delete':'';
-    if(verb&&!window.confirm(`${verb} the ${stage==='registration'?'member registration':stage==='candidate'?'candidate registration':'election preparation'} schedule?`))return;
+    if(verb&&!window.confirm(`${verb} the ${stage==='registration'?'member registration':stage==='candidate'?'candidate registration':'election preparation and voting'} schedule?`))return;
     setScheduleFeedback(current=>({...current,[stage]:null}));
     try {
-      const data=await api(action==='cancel'?`/api/election-schedules/${stage}/cancel`:`/api/election-schedules/${stage}`,{method:action==='cancel'?'PATCH':'DELETE'});
-      setSchedules(current=>({...current,[stage]:data}));
+      const suffix=`?electionId=${encodeURIComponent(selectedElectionId)}`;
+      const data=await api(action==='cancel'?`/api/election-schedules/${stage}/cancel${suffix}`:`/api/election-schedules/${stage}${suffix}`,{method:action==='cancel'?'PATCH':'DELETE'});
+      setSchedules(current=>({...current,[selectedElectionId]:{...current[selectedElectionId],[stage]:data}}));
       setScheduleForms(current=>({...current,[stage]:data}));
       setScheduleEditing(current=>({...current,[stage]:action==='reschedule'}));
       setScheduleFeedback(current=>({...current,[stage]:{message:action==='cancel'?'Schedule cancelled.':action==='delete'?'Schedule deleted.':'Edit the schedule above, then save the new dates and times.'}}));
+      await load();
     } catch(error) {
       setScheduleFeedback(current=>({...current,[stage]:{error:error.message}}));
+    }
+  };
+  const beginExtension=stage=>{
+    setExtensionStage(stage);
+    setExtensionError('');
+    setExtensionForm({closeDate:scheduleForms[stage]?.closeDate||'',closeTime:scheduleForms[stage]?.closeTime||''});
+  };
+  const saveExtension=async event=>{
+    event.preventDefault();
+    setExtensionSaving(true);
+    setExtensionError('');
+    try {
+      const data=await api(`/api/elections/${selectedElectionId}/schedules/${extensionStage}/extend`,{method:'PATCH',body:JSON.stringify(extensionForm)});
+      setSchedules(current=>({...current,[selectedElectionId]:{...current[selectedElectionId],[extensionStage]:data}}));
+      setScheduleForms(current=>({...current,[extensionStage]:data}));
+      await load();
+      setExtensionStage('');
+    } catch(error) {
+      setExtensionError(error.message);
+    } finally {
+      setExtensionSaving(false);
     }
   };
   const submit=async e=>{
@@ -427,8 +469,9 @@ function Elections() {
     try {
       await api('/api/elections',{method:'POST',body:JSON.stringify(form)});
       setOpen(false);
-      setForm({name:'',startDate:'',endDate:'',testOnly:false});
+      setForm({name:'',testOnly:false});
       await load();
+      await loadSchedules();
     } catch(error) {
       alert(error.message);
     }
@@ -448,7 +491,6 @@ function Elections() {
   };
   const electionAction=async(election,action)=>{
     const prompts={
-      finalize:`Finalize "${safeText(election.name)}" using the saved election preparation dates? Voting will open automatically during that scheduled period.`,
       publish:`Publish final results for "${safeText(election.name)}"?`,
       unpublish:`Unpublish final results for "${safeText(election.name)}"?`,
       duplicate:`Create a draft copy of "${safeText(election.name)}"?`,
@@ -481,64 +523,54 @@ function Elections() {
         return;
       }
       const routes={
-        finalize:{path:`/api/elections/${election.id}/finalize`,method:'POST'},
         publish:{path:`/api/elections/${election.id}/publish`,method:'POST'},
         unpublish:{path:`/api/elections/${election.id}/unpublish`,method:'POST'},
         duplicate:{path:`/api/elections/${election.id}/duplicate`,method:'POST'},
         delete:{path:`/api/elections/${election.id}`,method:'DELETE'},
       };
       await api(routes[action].path,{method:routes[action].method});
-      if(action==='finalize') {
-        setSchedules(current=>({...current,election:{...current.election,finalized:true}}));
-        setScheduleEditing(current=>({...current,election:false}));
-      }
+      if(action==='duplicate')await loadSchedules();
       await load();
     } catch(error) {
       alert(error.message);
     }
   };
-  const hasSavedSchedule=stage=>stage==='election'
-    ? Boolean(scheduleForms[stage]?.openDate||scheduleForms[stage]?.closeDate||(schedules?.[stage]?.status&&schedules[stage].status!=='Draft'))
-    : Boolean(scheduleForms[stage]?.openDate&&scheduleForms[stage]?.closeDate);
+  const currentSchedules=schedules[String(selectedElectionId)]||{};
+  const hasSavedSchedule=stage=>Boolean(scheduleForms[stage]?.openDate&&scheduleForms[stage]?.closeDate);
   const scheduleCard=(stage,title)=>{
     const current=scheduleForms[stage]||{};
     const feedback=scheduleFeedback[stage];
     const saved=hasSavedSchedule(stage);
     const locked=saved&&!scheduleEditing[stage];
-    return <section className="panel schedule-card" key={stage} ref={element=>{scheduleCardRefs.current[stage]=element;}}><div className="panel-title"><h3>{title}</h3><span className={`badge ${statusClass(schedules?.[stage]?.status)}`}>{safeText(schedules?.[stage]?.status||'Draft')}</span></div>
+    return <section className="panel schedule-card" key={stage} ref={element=>{scheduleCardRefs.current[stage]=element;}}><details><summary className="panel-title"><h3>{title}</h3><span className={`badge ${statusClass(currentSchedules?.[stage]?.status)}`}>{safeText(currentSchedules?.[stage]?.status||'Draft')}</span></summary>
       <p className="schedule-timezone">Schedule times use {safeText(current.timezone==='Africa/Kigali'?'Rwanda time (Africa/Kigali)':current.timezone||'Rwanda time (Africa/Kigali)')}.</p>
       {feedback&&<div className={feedback.error?'alert error':'status-result'} role={feedback.error?'alert':'status'}>{feedback.error||feedback.message}</div>}
-      <div className="form-grid schedule-grid">{stage==='election'&&<label className="span-2">Election name<input value={current.name||''} disabled={locked} onChange={e=>changeSchedule(stage,'name',e.target.value)}/></label>}<label>Opening date<input type="date" value={current.openDate||''} disabled={locked} onChange={e=>changeSchedule(stage,'openDate',e.target.value)}/></label><label>Opening time<input type="time" value={current.openTime||''} disabled={locked} onChange={e=>changeSchedule(stage,'openTime',e.target.value)}/></label><label>Closing date<input type="date" value={current.closeDate||''} disabled={locked} onChange={e=>changeSchedule(stage,'closeDate',e.target.value)}/></label><label>Closing time<input type="time" value={current.closeTime||''} disabled={locked} onChange={e=>changeSchedule(stage,'closeTime',e.target.value)}/></label><div className="form-actions"><button type="button" className="primary" onClick={()=>saveSchedule(stage)} disabled={scheduleSaving[stage]||locked}>{scheduleSaving[stage]?'Saving...':scheduleEditing[stage]?'Update Schedule':saved?'Schedule Saved':'Save Schedule'}</button></div></div>
+      <div className="form-grid schedule-grid"><label>Opening date<input type="date" value={current.openDate||''} disabled={locked} onChange={e=>changeSchedule(stage,'openDate',e.target.value)}/></label><label>Opening time<input type="time" value={current.openTime||''} disabled={locked} onChange={e=>changeSchedule(stage,'openTime',e.target.value)}/></label><label>Closing date<input type="date" value={current.closeDate||''} disabled={locked} onChange={e=>changeSchedule(stage,'closeDate',e.target.value)}/></label><label>Closing time<input type="time" value={current.closeTime||''} disabled={locked} onChange={e=>changeSchedule(stage,'closeTime',e.target.value)}/></label><div className="form-actions"><button type="button" className="primary" onClick={()=>saveSchedule(stage)} disabled={scheduleSaving[stage]||locked}>{scheduleSaving[stage]?'Saving...':scheduleEditing[stage]?'Update Schedule':saved?'Schedule Saved':'Save Schedule'}</button></div></div>
+      </details>
     </section>;
   };
   const scheduleRecord=(stage,title)=>{
     if(!hasSavedSchedule(stage))return null;
     const current=scheduleForms[stage]||{};
     return <section className="panel schedule-record" key={`${stage}-record`}><PageHeader title={`${title} RECORD`} subtitle="LOFA STUDENTS ASSOCIATION · OFFICIAL ELECTION RECORD" className="record-table-heading"/><DataTable columns={['status','opening','closing','timezone','actions']} rows={[{
-      status:<span className={`badge ${statusClass(schedules?.[stage]?.status)}`}>{safeText(schedules?.[stage]?.status)}</span>,
+      status:<span className={`badge ${statusClass(currentSchedules?.[stage]?.status)}`}>{safeText(currentSchedules?.[stage]?.status||'Draft')}</span>,
       opening:`${safeText(current.openDate)} ${safeText(current.openTime)}`,
       closing:`${safeText(current.closeDate)} ${safeText(current.closeTime)}`,
       timezone:safeText(current.timezone==='Africa/Kigali'?'Rwanda time (Africa/Kigali)':current.timezone),
-      actions:<div className="row-actions schedule-actions">{schedules?.[stage]?.finalized?<span className="badge">Finalized</span>:<>{schedules?.[stage]?.status!=='Cancelled'&&<button className="schedule-cancel-button" onClick={()=>scheduleAction(stage,'cancel')}>Cancel</button>}<button onClick={()=>scheduleAction(stage,'reschedule')}>Reschedule</button><button className="reject-button" onClick={()=>scheduleAction(stage,'delete')}>Delete</button></>}</div>,
+      actions:<div className="row-actions schedule-actions">{hasSavedSchedule(stage)&&<button className="primary" onClick={()=>beginExtension(stage)}>Extend Period</button>}{currentSchedules?.[stage]?.status!=='Cancelled'&&hasSavedSchedule(stage)&&<button className="schedule-cancel-button" onClick={()=>scheduleAction(stage,'cancel')}>Cancel</button>}<button onClick={()=>scheduleAction(stage,'reschedule')}>Reschedule</button>{hasSavedSchedule(stage)&&<button className="reject-button" onClick={()=>scheduleAction(stage,'delete')}>Delete</button>}</div>,
     }]}/></section>;
   };
   return <><PageHeader title="Election Management" subtitle="Sequential election schedules and election records" action={<button className="primary" onClick={()=>setOpen(true)}><Plus/> Create Election</button>}/>
     {scheduleLoadError&&<div className="alert error">{scheduleLoadError}</div>}
-    {scheduleCard('registration','MEMBER REGISTRATION SCHEDULE')}
-    {scheduleRecord('registration','MEMBER REGISTRATION SCHEDULE')}
-    {scheduleCard('candidate','CANDIDATE REGISTRATION SCHEDULE')}
-    {scheduleRecord('candidate','CANDIDATE REGISTRATION SCHEDULE')}
-    {scheduleCard('election','ELECTION PREPARATION AND SCHEDULE')}
-    <p className="schedule-timezone">After saving these dates, finalize the matching draft election below. Voting will open automatically during this period.</p>
-    {scheduleRecord('election','ELECTION PREPARATION AND SCHEDULE')}
+    {rows.length>0&&<section className="panel schedule-card"><label>Select election<select value={selectedElectionId} onChange={event=>setSelectedElectionId(event.target.value)}>{rows.map(election=><option key={election.id} value={election.id}>{safeText(election.name)}</option>)}</select></label></section>}
+    {selectedElectionId&&<>{scheduleCard('registration','MEMBER REGISTRATION SCHEDULE')}{scheduleRecord('registration','MEMBER REGISTRATION SCHEDULE')}{scheduleCard('candidate','CANDIDATE REGISTRATION SCHEDULE')}{scheduleRecord('candidate','CANDIDATE REGISTRATION SCHEDULE')}{scheduleCard('voting','ELECTION PREPARATION AND VOTING SCHEDULE')}<p className="schedule-timezone">Saving this schedule opens voting automatically during the selected period. No finalization step is needed.</p>{scheduleRecord('voting','ELECTION PREPARATION AND VOTING SCHEDULE')}</>}
     <section className="panel election-record-panel">
-      <PageHeader title="ELECTION RECORDS" subtitle="LOFA STUDENTS ASSOCIATION | OFFICIAL ELECTION RECORDS" className="record-table-heading"/>
+      <PageHeader title="ELECTION RECORDS PUBLISH" subtitle="LOFA STUDENTS ASSOCIATION | OFFICIAL ELECTION RECORDS" className="record-table-heading"/>
       <DataTable columns={['name','status','startDate','endDate','actions']} rows={rows.map(election=>({
         ...election,
         name:<>{safeText(election.name)}{election.testOnly&&<span className="election-test-badge">Test</span>}</>,
         status:<span className={`status ${statusClass(election.status)}`}>{safeText(election.status)}</span>,
         actions:<div className="row-actions election-record-actions">
-          {election.status==='Draft'&&!election.testOnly&&<button className="primary" onClick={()=>electionAction(election,'finalize')}>Finalize &amp; Schedule</button>}
           <button onClick={()=>setTestFlag(election,!election.testOnly)}>{election.testOnly?'Remove test mark':'Mark as test'}</button>
           {election.published?<button className="schedule-cancel-button" onClick={()=>electionAction(election,'unpublish')}>Unpublish</button>:election.certified&&<button className="primary" onClick={()=>electionAction(election,'publish')}>Publish</button>}
           <button onClick={()=>electionAction(election,'download')}>Download</button>
@@ -547,7 +579,8 @@ function Elections() {
         </div>,
       }))}/>
     </section>
-    {open&&<Modal title="Create Election" onClose={()=>setOpen(false)}><form className="form-grid" onSubmit={submit}><label className="span-2">Election name<input value={form.name} onChange={e=>setForm({...form,name:e.target.value})} required/></label><label>Start date & time<input type="datetime-local" value={form.startDate} onChange={e=>setForm({...form,startDate:e.target.value})} required/></label><label>Closing date & time<input type="datetime-local" value={form.endDate} onChange={e=>setForm({...form,endDate:e.target.value})} required/></label><label className="span-2 declaration"><input type="checkbox" checked={form.testOnly} onChange={e=>setForm({...form,testOnly:e.target.checked})}/> Mark as a test election (Development Mode can remove it and its voting data)</label><div className="form-actions"><button type="button" className="secondary" onClick={()=>setOpen(false)}>Cancel</button><button className="primary">Create Election</button></div></form></Modal>}</>;
+    {extensionStage&&<Modal title="Extend Schedule Period" onClose={()=>setExtensionStage('')}><form className="form-grid" onSubmit={saveExtension}>{extensionError&&<div className="alert error span-2">{extensionError}</div>}<p className="span-2">Set a later closing date and time. The opening time stays unchanged.</p><label>New closing date<input type="date" required value={extensionForm.closeDate} onChange={event=>setExtensionForm({...extensionForm,closeDate:event.target.value})}/></label><label>New closing time<input type="time" required value={extensionForm.closeTime} onChange={event=>setExtensionForm({...extensionForm,closeTime:event.target.value})}/></label><div className="form-actions"><button type="button" className="secondary" onClick={()=>setExtensionStage('')}>Cancel</button><button className="primary" disabled={extensionSaving}>{extensionSaving?'Saving...':'Extend Period'}</button></div></form></Modal>}
+    {open&&<Modal title="Create Election" onClose={()=>setOpen(false)}><form className="form-grid" onSubmit={submit}><label className="span-2">Election name<input value={form.name} onChange={e=>setForm({...form,name:e.target.value})} required/></label><label className="span-2 declaration"><input type="checkbox" checked={form.testOnly} onChange={e=>setForm({...form,testOnly:e.target.checked})}/> Mark as a test election (Development Mode can remove it and its voting data)</label><div className="form-actions"><button type="button" className="secondary" onClick={()=>setOpen(false)}>Cancel</button><button className="primary">Create Election</button></div></form></Modal>}</>;
 }
 
 function Ballot() {
@@ -758,9 +791,10 @@ function PublicFooter() {
 }
 
 function PublicCandidates() {
-  const [groups,setGroups]=useState([]);
-  useEffect(()=>{api('/api/public/candidates').then(data=>setGroups(Array.isArray(data)?data:[])).catch(()=>setGroups([]));},[]);
-  return <><PublicBrand/><main className="public-page"><PageHeader title="Approved Candidates" subtitle="Candidates approved for the current election"/>{groups.map(group=><section className="public-position" key={group.id}><h2>{safeText(group.name)}</h2><div className="public-candidate-grid">{group.candidates.map(candidate=><article className="public-candidate" key={candidate.id}>{candidate.candidatePhotoUrl?<img className="public-candidate-photo" src={`${API}${candidate.candidatePhotoUrl}`} alt={`${safeText(candidate.name)} candidate photo`}/>:<div className="candidate-avatar">{safeText(candidate.name).split(' ').map(x=>x[0]).join('').slice(0,2)||'C'}</div>}<h3>{safeText(candidate.name)}</h3>{(candidate.partyName||candidate.partyLogoUrl)&&<div className="candidate-party">{candidate.partyLogoUrl&&<img src={`${API}${candidate.partyLogoUrl}`} alt={`${safeText(candidate.partyName)} party logo`}/>}<span>{safeText(candidate.partyName)}</span></div>}<p>{safeText(candidate.biography)||'Candidate information will be updated by the election committee.'}</p><b>{safeText(candidate.manifesto)}</b></article>)}</div></section>)}</main><PublicFooter/></>;
+  const [groups,setGroups]=useState([]),[elections,setElections]=useState([]),[electionId,setElectionId]=useState('');
+  useEffect(()=>{api('/api/public/elections').then(data=>{if(Array.isArray(data)){setElections(data);if(data.length)setElectionId(String(data[0].id));}}).catch(()=>setElections([]));},[]);
+  useEffect(()=>{if(electionId)api(`/api/public/candidates?electionId=${encodeURIComponent(electionId)}`).then(data=>setGroups(Array.isArray(data)?data:[])).catch(()=>setGroups([]));},[electionId]);
+  return <><PublicBrand/><main className="public-page"><PageHeader title="Approved Candidates" subtitle="Candidates approved for the selected election"/><section className="panel"><label>Select election<select value={electionId} onChange={event=>setElectionId(event.target.value)}>{elections.map(election=><option key={election.id} value={election.id}>{safeText(election.name)}</option>)}</select></label></section>{groups.map(group=><section className="public-position" key={group.id}><h2>{safeText(group.name)}</h2><div className="public-candidate-grid">{group.candidates.map(candidate=><article className="public-candidate" key={candidate.id}>{candidate.candidatePhotoUrl?<img className="public-candidate-photo" src={`${API}${candidate.candidatePhotoUrl}`} alt={`${safeText(candidate.name)} candidate photo`}/>:<div className="candidate-avatar">{safeText(candidate.name).split(' ').map(x=>x[0]).join('').slice(0,2)||'C'}</div>}<h3>{safeText(candidate.name)}</h3>{(candidate.partyName||candidate.partyLogoUrl)&&<div className="candidate-party">{candidate.partyLogoUrl&&<img src={`${API}${candidate.partyLogoUrl}`} alt={`${safeText(candidate.partyName)} party logo`}/>}<span>{safeText(candidate.partyName)}</span></div>}<p>{safeText(candidate.biography)||'Candidate information will be updated by the election committee.'}</p><b>{safeText(candidate.manifesto)}</b></article>)}</div></section>)}</main><PublicFooter/></>;
 }
 
 function PublicTimetable() {
@@ -772,21 +806,23 @@ function PublicTimetable() {
     const timer=setInterval(refresh,30000);
     return ()=>{active=false;clearInterval(timer)};
   },[]);
-  return <><PublicBrand/><main className="public-page"><PageHeader title="Election Timetable" subtitle="Official election dates and stages"/><section className="panel"><DataTable columns={['stage','status','opening','closing','timezone']} rows={[
-    {stage:'Member Registration',status:safeText(data?.schedules?.registration?.status),opening:`${safeText(data?.schedules?.registration?.openDate)} ${safeText(data?.schedules?.registration?.openTime)}`,closing:`${safeText(data?.schedules?.registration?.closeDate)} ${safeText(data?.schedules?.registration?.closeTime)}`,timezone:safeText(data?.schedules?.registration?.timezone==='Africa/Kigali'?'Rwanda time (Africa/Kigali)':data?.schedules?.registration?.timezone)},
-    {stage:'Candidate Registration',status:safeText(data?.schedules?.candidate?.status),opening:`${safeText(data?.schedules?.candidate?.openDate)} ${safeText(data?.schedules?.candidate?.openTime)}`,closing:`${safeText(data?.schedules?.candidate?.closeDate)} ${safeText(data?.schedules?.candidate?.closeTime)}`,timezone:safeText(data?.schedules?.candidate?.timezone==='Africa/Kigali'?'Rwanda time (Africa/Kigali)':data?.schedules?.candidate?.timezone)},
-    ...(Array.isArray(data?.elections)?data.elections.map(e=>({stage:'Voting',status:safeText(e.status),opening:safeText(e.startDate),closing:safeText(e.endDate),timezone:'Rwanda time (Africa/Kigali)'})):[]),
-  ]}/></section></main><PublicFooter/></>;
+  const stages=[['registration','Member Registration'],['candidate','Candidate Registration'],['voting','Voting']];
+  const rows=(Array.isArray(data?.elections)?data.elections:[]).flatMap(election=>stages.map(([key,label])=>{
+    const schedule=election.schedules?.[key]||{};
+    return {stage:`${safeText(election.name)} · ${label}`,status:safeText(schedule.status||'Draft'),opening:`${safeText(schedule.openDate)} ${safeText(schedule.openTime)}`,closing:`${safeText(schedule.closeDate)} ${safeText(schedule.closeTime)}`,timezone:safeText(schedule.timezone==='Africa/Kigali'?'Rwanda time (Africa/Kigali)':schedule.timezone)};
+  }));
+  return <><PublicBrand/><main className="public-page"><PageHeader title="Election Timetable" subtitle="Official election dates and stages"/><section className="panel"><DataTable columns={['stage','status','opening','closing','timezone']} rows={rows}/></section></main><PublicFooter/></>;
 }
 
 function PublicRegistration() {
   const [form,setForm]=useState({name:'',gender:'',dateOfBirth:'',phone:'',email:'',county:'',district:'',institution:'',course:'',year:''});
   const [passport,setPassport]=useState(null);
   const [result,setResult]=useState(null);
-  const [registrationOpen,setRegistrationOpen]=useState(null);
+  const [registrationElections,setRegistrationElections]=useState([]);
+  const [registrationElectionId,setRegistrationElectionId]=useState('');
   useEffect(()=>{
     let active=true;
-    const refresh=()=>api('/api/public/timetable').then(data=>{if(active)setRegistrationOpen(Boolean(data.registrationOpen))}).catch(()=>{if(active)setRegistrationOpen(false)});
+    const refresh=()=>api('/api/public/timetable').then(data=>{if(active){const open=(data.elections||[]).filter(election=>election.schedules?.registration?.status==='Open');setRegistrationElections(open);setRegistrationElectionId(current=>open.some(election=>String(election.id)===current)?current:(open[0]?String(open[0].id):''));}}).catch(()=>{if(active)setRegistrationElections([])});
     refresh();
     const timer=setInterval(refresh,30000);
     return ()=>{active=false;clearInterval(timer)};
@@ -796,12 +832,13 @@ function PublicRegistration() {
     const body=new FormData();
     Object.entries(form).forEach(([key,value])=>body.append(key,value));
     if(passport) body.append('passport',passport);
-    try{setResult(await api('/api/public/member-applications',{method:'POST',body,headers:{}}));}catch(error){setResult({error:error.message});}
+    try{setResult(await api(`/api/public/member-applications?electionId=${encodeURIComponent(registrationElectionId)}`,{method:'POST',body,headers:{}}));}catch(error){setResult({error:error.message});}
   };
   if(result&&!result.error) return <><PublicBrand/><main className="public-page"><section className="panel success-state"><CheckCircle2/><h2>Application Submitted</h2><p>Application reference</p><b>{result.reference}</b><p>Status: {result.status}</p><a className="primary" href="/public/status">Check Status</a></section></main><PublicFooter/></>;
   return <><PublicBrand/><main className="public-page"><PageHeader title="Register as a Member" subtitle="Submit a membership application"/><section className="panel">
-    {registrationOpen===null?<p>Checking the registration schedule...</p>:!registrationOpen?<div className="empty-state"><Clock3/><h3>Member registration is not open</h3><p>Applications are accepted only during dates scheduled by the election administrator.</p><a className="primary" href="/public/timetable">View Election Timetable</a></div>:<>
+    {!registrationElections.length?<div className="empty-state"><Clock3/><h3>Member registration is not open</h3><p>Applications are accepted only during dates scheduled by the election administrator.</p><a className="primary" href="/public/timetable">View Election Timetable</a></div>:<>
     {result?.error&&<div className="alert error">{result.error}</div>}<form className="form-grid" onSubmit={submit}>
+    <label className="span-2">Election<select required value={registrationElectionId} onChange={event=>setRegistrationElectionId(event.target.value)}>{registrationElections.map(election=><option key={election.id} value={election.id}>{safeText(election.name)}</option>)}</select></label>
     <label>Full name<input required value={form.name} onChange={e=>setForm({...form,name:e.target.value})}/></label>
     <label>Gender<select required value={form.gender} onChange={e=>setForm({...form,gender:e.target.value})}><option value="">Select</option><option>Male</option><option>Female</option></select></label>
     <label>Date of birth<input type="date" required value={form.dateOfBirth} onChange={e=>setForm({...form,dateOfBirth:e.target.value})}/></label>
@@ -827,12 +864,13 @@ function PublicCandidateApplication() {
   const [error,setError]=useState('');
   const [submitting,setSubmitting]=useState(false);
   const [result,setResult]=useState(null);
-  const [candidateRegistrationOpen,setCandidateRegistrationOpen]=useState(null);
+  const [candidateElections,setCandidateElections]=useState([]);
+  const [candidateElectionId,setCandidateElectionId]=useState('');
   useEffect(()=>{
     let active=true;
     const refresh=()=>api('/api/public/timetable')
-      .then(data=>{if(active)setCandidateRegistrationOpen(Boolean(data.candidateRegistrationOpen))})
-      .catch(()=>{if(active)setCandidateRegistrationOpen(false)});
+      .then(data=>{if(active){const open=(data.elections||[]).filter(election=>election.schedules?.candidate?.status==='Open');setCandidateElections(open);setCandidateElectionId(current=>open.some(election=>String(election.id)===current)?current:(open[0]?String(open[0].id):''));}})
+      .catch(()=>{if(active)setCandidateElections([])});
     refresh();
     const timer=setInterval(refresh,30000);
     return ()=>{active=false;clearInterval(timer)};
@@ -841,7 +879,7 @@ function PublicCandidateApplication() {
     e.preventDefault();
     setError('');
     try {
-      const data=await api('/api/public/candidate-applications/verify',{method:'POST',body:JSON.stringify(identity)});
+      const data=await api('/api/public/candidate-applications/verify',{method:'POST',body:JSON.stringify({...identity,electionId:Number(candidateElectionId)})});
       setVerification(data);
       setApplication(current=>({...current,positionId:data.positions?.[0]?.id||''}));
     } catch(err) {
@@ -872,10 +910,11 @@ function PublicCandidateApplication() {
     }
   };
   return <><PublicBrand/><main className="public-page"><PageHeader title="Candidate Registration" subtitle="Verify your approved membership before applying"/><section className="panel">
-    {candidateRegistrationOpen===null?<div className="empty-state"><Clock3/><h3>Checking candidate registration schedule...</h3></div>:!candidateRegistrationOpen?<div className="empty-state"><Clock3/><h3>Candidate registration is not yet open</h3><p>Visit the Election Timetable for the scheduled opening time.</p><a className="primary" href="/public/timetable">Visit Election Timetable</a></div>:result?<div className="success-state"><CheckCircle2/><h2>Candidate application submitted</h2><p>Application ID</p><b>{result.applicationId}</b><p>Status: {result.status}</p><a className="primary" href="/public/candidate-status">Track Application</a></div>:<>
+    {!candidateElections.length?<div className="empty-state"><Clock3/><h3>Candidate registration is not yet open</h3><p>Visit the Election Timetable for the scheduled opening time.</p><a className="primary" href="/public/timetable">Visit Election Timetable</a></div>:result?<div className="success-state"><CheckCircle2/><h2>Candidate application submitted</h2><p>Application ID</p><b>{result.applicationId}</b><p>Status: {result.status}</p><a className="primary" href="/public/candidate-status">Track Application</a></div>:<>
       {error&&<div className="alert error">{error}</div>}
       {!verification?<form className="form-grid" onSubmit={verify}>
         <p className="span-2">Candidate registration is open. Verify the email, Membership ID, and date of birth on your approved member registration.</p>
+        <label className="span-2">Election<select required value={candidateElectionId} onChange={event=>setCandidateElectionId(event.target.value)}>{candidateElections.map(election=><option key={election.id} value={election.id}>{safeText(election.name)}</option>)}</select></label>
         <label>Membership ID<input required value={identity.membershipId} onChange={e=>setIdentity({...identity,membershipId:e.target.value})}/></label>
         <label>Email address<input required type="email" value={identity.email} onChange={e=>setIdentity({...identity,email:e.target.value})}/></label>
         <label>Date of birth<input required type="date" value={identity.dateOfBirth} onChange={e=>setIdentity({...identity,dateOfBirth:e.target.value})}/></label>
@@ -912,17 +951,31 @@ function PublicCandidateStatus() {
 
 function PublicVote() {
   const [identity,setIdentity]=useState({membershipId:'',email:'',dateOfBirth:''});
+  const [openElections,setOpenElections]=useState([]);
+  const [electionId,setElectionId]=useState('');
   const [ballot,setBallot]=useState(null);
   const [token,setToken]=useState('');
   const [selections,setSelections]=useState({});
   const [error,setError]=useState('');
   const [receipt,setReceipt]=useState('');
   const [submitting,setSubmitting]=useState(false);
+  useEffect(()=>{
+    let active=true;
+    const refresh=()=>api('/api/public/timetable').then(data=>{
+      if(!active)return;
+      const open=(data.elections||[]).filter(election=>election.schedules?.voting?.status==='Open');
+      setOpenElections(open);
+      setElectionId(current=>open.some(election=>String(election.id)===current)?current:(open[0]?String(open[0].id):''));
+    }).catch(()=>{if(active)setOpenElections([])});
+    refresh();
+    const timer=setInterval(refresh,30000);
+    return ()=>{active=false;clearInterval(timer)};
+  },[]);
   const verify=async e=>{
     e.preventDefault();
     setError('');
     try{
-      const data=await api('/api/public/voting/verify',{method:'POST',body:JSON.stringify(identity)});
+      const data=await api('/api/public/voting/verify',{method:'POST',body:JSON.stringify({...identity,electionId:Number(electionId)})});
       setBallot(data);
       setToken(data.token);
       setSelections({});
@@ -947,13 +1000,14 @@ function PublicVote() {
   const complete=positions.length>0&&positions.every(position=>selections[position.id]);
   return <><PublicBrand/><main className="public-page"><PageHeader title="Cast Your Vote" subtitle={ballot?.election?.name||'Verify your membership to open the election ballot'}/><section className="panel">
     {error&&<div className="alert error">{error}</div>}
-    {receipt?<div className="success-state"><CheckCircle2/><h2>Your vote was submitted</h2><p>Confirmation receipt</p><b>{receipt}</b><p>Your selections are recorded as an anonymous ballot.</p></div>:!ballot?<form className="form-grid" onSubmit={verify}>
+    {receipt?<div className="success-state"><CheckCircle2/><h2>Your vote was submitted</h2><p>Confirmation receipt</p><b>{receipt}</b><p>Your selections are recorded as an anonymous ballot.</p></div>:!ballot?openElections.length?<form className="form-grid" onSubmit={verify}>
       <p className="span-2">Enter your registered email, Membership ID, and date of birth. Eligible members may vote once while voting is open.</p>
+      <label className="span-2">Election<select required value={electionId} onChange={event=>setElectionId(event.target.value)}>{openElections.map(election=><option key={election.id} value={election.id}>{safeText(election.name)}</option>)}</select></label>
       <label>Membership ID<input required value={identity.membershipId} onChange={e=>setIdentity({...identity,membershipId:e.target.value})}/></label>
       <label>Email address<input required type="email" value={identity.email} onChange={e=>setIdentity({...identity,email:e.target.value})}/></label>
       <label>Date of birth<input required type="date" value={identity.dateOfBirth} onChange={e=>setIdentity({...identity,dateOfBirth:e.target.value})}/></label>
       <div className="form-actions"><button className="primary">Verify and Continue</button></div>
-    </form>:<>
+    </form>:<div className="empty-state"><Vote/><h3>Voting is not currently open</h3><p>Voting will open automatically during the schedule selected by the election administrator.</p><a className="primary" href="/public/timetable">View Election Timetable</a></div>:<>
       <div className="status-result">Membership verified. Select one candidate for every position.</div>
       {positions.map((position,index)=><section className="panel ballot-position" key={position.id}><div className="position-title"><span>{index+1}</span><h3>{safeText(position.name)}</h3></div><div className="candidate-grid">{position.candidates.map(candidate=><label className={`candidate-card ${selections[position.id]===candidate.id?'selected':''}`} key={candidate.id}><input type="radio" name={`public-position-${position.id}`} checked={selections[position.id]===candidate.id} onChange={()=>setSelections(current=>({...current,[position.id]:candidate.id}))}/><div><b>{safeText(candidate.name)}</b><span>{safeText(candidate.biography)||safeText(candidate.manifesto)}</span></div></label>)}</div></section>)}
       <div className="form-actions"><button className="primary" disabled={!complete||submitting} onClick={submit}>{submitting?'Submitting...':'Submit My Vote'}</button></div>
