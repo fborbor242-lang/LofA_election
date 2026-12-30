@@ -1242,25 +1242,23 @@ app.put('/api/election-schedules/:stage', auth(['admin', 'superadmin']), (req, r
   }
   const electionSchedules = schedulesForElection(electionId);
   if (stage === 'voting' && (election.certified || election.published)) return res.status(409).json({ error: 'A certified or published election cannot be rescheduled.' });
-  if (stage === 'candidate') {
-    if (scheduleStatus(electionSchedules.registration) !== 'Closed') return res.status(409).json({ error: 'Complete and close member registration before candidate registration.' });
-    if (state.members.some(m => (m.electionIds || []).includes(electionId) && m.status === 'Pending')) return res.status(409).json({ error: 'All membership applications for this election must be verified before candidate registration.' });
+  if (stage === 'voting' && scheduleBounds(req.body).end <= Date.now()) return res.status(409).json({ error: 'The voting period has already ended. Choose a future closing time.' });
+  const updatedSchedule = { ...electionSchedules[stage], ...req.body, electionId };
+  const proposedSchedules = { ...electionSchedules, [stage]: updatedSchedule };
+  const stageOrder = ['registration', 'candidate', 'voting'];
+  const stageIndex = stageOrder.indexOf(stage);
+  if (stageIndex > 0 && !scheduleBounds(proposedSchedules[stageOrder[stageIndex - 1]])) {
+    return res.status(409).json({ error: `Schedule ${stageOrder[stageIndex - 1]} before ${stage}.` });
   }
-  if (stage === 'voting') {
-    if (scheduleStatus(electionSchedules.candidate) !== 'Closed') return res.status(409).json({ error: 'Complete and close candidate registration before voting.' });
-    if (state.candidates.some(c => c.electionId === electionId && c.status === 'Pending')) return res.status(409).json({ error: 'All candidate applications for this election must be verified before voting.' });
-    if (!state.candidates.some(c => c.electionId === electionId && c.status === 'Approved')) return res.status(409).json({ error: 'At least one approved candidate for this election is required before voting.' });
-    if (!state.members.some(m => (m.electionIds || []).includes(electionId) && m.status === 'Approved')) return res.status(409).json({ error: 'At least one approved member registered for this election is required before voting.' });
-    const positionIds = election.positions || [];
-    if (positionIds.some(positionId => !state.candidates.some(candidate => candidate.electionId === electionId && candidate.positionId === positionId && candidate.status === 'Approved'))) {
-      return res.status(409).json({ error: 'Every election position must have at least one approved candidate before voting.' });
+  for (let index = 1; index < stageOrder.length; index += 1) {
+    const previous = scheduleBounds(proposedSchedules[stageOrder[index - 1]]);
+    const next = scheduleBounds(proposedSchedules[stageOrder[index]]);
+    if (previous && next && next.start <= previous.end) {
+      return res.status(409).json({ error: `${stageOrder[index]} must start after ${stageOrder[index - 1]} closes.` });
     }
-    if (scheduleBounds(req.body).end <= Date.now()) return res.status(409).json({ error: 'The voting period has already ended. Choose a future closing time.' });
   }
   const schedule = {
-    ...electionSchedules[stage],
-    ...req.body,
-    electionId,
+    ...updatedSchedule,
     status: scheduleStatus({ ...electionSchedules[stage], ...req.body, status: 'Scheduled' }),
   };
   state.schedules[String(electionId)] = { ...electionSchedules, [stage]: schedule };
@@ -1292,6 +1290,11 @@ app.patch('/api/elections/:id/schedules/:stage/extend', auth(['admin', 'superadm
   const newBounds = scheduleBounds(updated);
   if (!newBounds || !oldBounds || newBounds.end <= oldBounds.end) {
     return res.status(400).json({ error: 'The new closing date and time must be later than the current deadline.' });
+  }
+  const nextStage = SCHEDULE_STAGES[SCHEDULE_STAGES.indexOf(stage) + 1];
+  const nextBounds = nextStage && scheduleBounds(scheduleForElection(electionId, nextStage));
+  if (nextBounds && newBounds.end >= nextBounds.start) {
+    return res.status(409).json({ error: `The extended ${stage} period must close before ${nextStage} starts.` });
   }
   updated.status = scheduleStatus(updated);
   state.schedules[String(electionId)] = { ...schedulesForElection(electionId), [stage]: updated };
