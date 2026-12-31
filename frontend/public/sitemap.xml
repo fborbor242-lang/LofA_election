@@ -1,0 +1,21 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<urlset xmlns="http://www.sitemaps.org/schemas/sitemap/0.9">
+  <url>
+    <loc>https://lof-a-election.vercel.app/</loc>
+  </url>
+  <url>
+    <loc>https://lof-a-election.vercel.app/public/about</loc>
+  </url>
+  <url>
+    <loc>https://lof-a-election.vercel.app/public/candidates</loc>
+  </url>
+  <url>
+    <loc>https://lof-a-election.vercel.app/public/timetable</loc>
+  </url>
+  <url>
+    <loc>https://lof-a-election.vercel.app/public/final-results</loc>
+  </url>
+  <url>
+    <loc>https://lof-a-election.vercel.app/public/contact</loc>
+  </url>
+</urlset>

@@ -13,6 +13,122 @@ const API = import.meta.env.PROD ? '' : (import.meta.env.VITE_API_URL || '');
 const SOCKET_API = import.meta.env.VITE_API_URL || (import.meta.env.PROD ? 'https://lofa-election.onrender.com' : '');
 const safeText = value => typeof value === 'string' || typeof value === 'number' ? String(value) : '';
 const statusClass = value => safeText(value).toLowerCase().replaceAll(' ', '-');
+const publicSeoPages = {
+  '/': {
+    title: 'Lofa Students Association Elections | Official Information',
+    description: 'Official Lofa Students Association election information, approved candidates, election timetable, and certified results.',
+  },
+  '/public/about': {
+    title: 'About the Election | Lofa Students Association',
+    description: 'Learn how the Lofa Students Association election system supports scheduled registration, candidate applications, identity-verified voting, and certified results.',
+  },
+  '/public/candidates': {
+    title: 'Approved Candidates | Lofa Students Association Elections',
+    description: 'Review candidates approved for Lofa Students Association electoral positions.',
+  },
+  '/public/timetable': {
+    title: 'Election Timetable | Lofa Students Association',
+    description: 'View official membership registration, candidate nomination, and voting dates for Lofa Students Association elections.',
+  },
+  '/public/final-results': {
+    title: 'Final Results | Lofa Students Association Elections',
+    description: 'View certified Lofa Students Association election results after they are verified and published.',
+  },
+  '/public/contact': {
+    title: 'Contact the Election Committee | Lofa Students Association',
+    description: 'Contact the Lofa Students Association Election Committee for official election support.',
+  },
+  '/public/register': {
+    title: 'Member Registration | Lofa Students Association',
+    description: 'Submit a membership application during the official Lofa Students Association registration period.',
+    indexable: false,
+  },
+  '/public/candidate-registration': {
+    title: 'Candidate Registration | Lofa Students Association',
+    description: 'Verify eligibility and submit a candidate application for a Lofa Students Association election.',
+    indexable: false,
+  },
+  '/public/candidate-status': {
+    title: 'Track Candidate Application | Lofa Students Association',
+    description: 'Privately check the status of a candidate application using its application ID.',
+    indexable: false,
+  },
+  '/public/status': {
+    title: 'Check Registration Status | Lofa Students Association',
+    description: 'Privately check a membership application using its reference number.',
+    indexable: false,
+  },
+  '/public/vote': {
+    title: 'Secure Voting | Lofa Students Association',
+    description: 'Identity-verified voting for eligible Lofa Students Association members.',
+    indexable: false,
+  },
+  '/login': {
+    title: 'Administrator Login | Lofa Students Association',
+    description: 'Secure sign-in for Lofa Students Association election administrators.',
+    indexable: false,
+  },
+  '/admin': {
+    title: 'Election Administration | Lofa Students Association',
+    description: 'Protected election administration portal.',
+    indexable: false,
+  },
+  '/member': {
+    title: 'Member Portal | Lofa Students Association',
+    description: 'Protected Lofa Students Association member portal.',
+    indexable: false,
+  },
+};
+
+function setPageSeo(path, override = {}) {
+  const isFinalDetail = /^\/public\/final\/[^/]+$/.test(path);
+  const isPrivatePath = path.startsWith('/admin') || path.startsWith('/member') || path.startsWith('/login');
+  const config = {
+    title: 'Lofa Students Association Elections | Official Information',
+    description: 'Official election information from the Lofa Students Association.',
+    indexable: Boolean(publicSeoPages[path] && publicSeoPages[path].indexable !== false),
+    ...publicSeoPages[path],
+    ...(isFinalDetail ? {
+      title: 'Certified Election Results | Lofa Students Association',
+      description: 'Official certified results for a published Lofa Students Association election.',
+      indexable: false,
+    } : {}),
+    ...(isPrivatePath ? {indexable:false} : {}),
+    ...override,
+  };
+  const canonicalUrl = `https://lof-a-election.vercel.app${path === '/' ? '/' : path}`;
+  document.title = config.title;
+  const upsertMeta = (kind, key, content) => {
+    const selector = `meta[${kind}="${key}"]`;
+    let element = document.head.querySelector(selector);
+    if (!element) {
+      element = document.createElement('meta');
+      element.setAttribute(kind, key);
+      document.head.appendChild(element);
+    }
+    element.content = content;
+  };
+  upsertMeta('name', 'description', config.description);
+  upsertMeta('name', 'robots', config.indexable ? 'index,follow' : 'noindex,nofollow');
+  upsertMeta('property', 'og:type', 'website');
+  upsertMeta('property', 'og:site_name', 'Lofa Students Association');
+  upsertMeta('property', 'og:title', config.title);
+  upsertMeta('property', 'og:description', config.description);
+  upsertMeta('property', 'og:url', canonicalUrl);
+  upsertMeta('name', 'twitter:card', 'summary');
+  let canonical = document.head.querySelector('link[rel="canonical"]');
+  if (config.indexable) {
+    if (!canonical) {
+      canonical = document.createElement('link');
+      canonical.rel = 'canonical';
+      document.head.appendChild(canonical);
+    }
+    canonical.href = canonicalUrl;
+  } else {
+    canonical?.remove();
+  }
+}
+
 const menu = [
   ['Dashboard', LayoutDashboard], ['Member Registration', Users], ['Candidate Registration', UserPlus],
   ['Position Management', BriefcaseBusiness], ['Election Management', CalendarDays],
@@ -1237,6 +1353,15 @@ function PublicFinal({ electionId }) {
   const [data,setData]=useState(null);
   const [error,setError]=useState('');
   useEffect(()=>{api(`/api/public/final-results/${electionId}`).then(setData).catch(err=>setError(err.message));},[electionId]);
+  useEffect(()=>{
+    if(data?.election?.name) {
+      setPageSeo(window.location.pathname.replace(/\/+$/, '') || '/',{
+        title:`${safeText(data.election.name)} Certified Results | Lofa Students Association`,
+        description:`Official certified election results for ${safeText(data.election.name)} from the Lofa Students Association.`,
+        indexable:true,
+      });
+    }
+  },[data]);
   return <><PublicBrand/><main className="public-page"><PageHeader title="Published Final Results" subtitle="Certified official election results"/>{error&&<section className="panel empty-state"><Trophy/><h3>{error}</h3></section>} {data&&<><section className="panel"><h2>{safeText(data.election?.name)}</h2><p>{data.ballotsSubmitted} ballots submitted · {data.turnout}% turnout</p></section>{(Array.isArray(data.positions)?data.positions:[]).map(position=><section className="panel" key={position.id}><h3>{position.name}</h3>{position.candidates.map(candidate=><div className="public-result-row" key={candidate.id}><b>{candidate.name}</b><span>{candidate.votes} votes · {candidate.percentage}%</span></div>)}</section>)}</>}</main><PublicFooter/></>;
 }
 
@@ -1262,9 +1387,13 @@ export default function App() {
   const [mobile,setMobile]=useState(false);
   const [notifications,setNotifications]=useState([]);
   const [notificationsOpen,setNotificationsOpen]=useState(false);
+  const path=window.location.pathname.replace(/\/+$/, '') || '/';
   useEffect(() => {
     localStorage.setItem('lofa-page', page);
   }, [page]);
+  useEffect(() => {
+    setPageSeo(path);
+  }, [path]);
   useEffect(() => {
     if(!user) return;
     const loadNotifications=()=>api('/api/notifications').then(data=>setNotifications(Array.isArray(data)?data:[])).catch(()=>setNotifications([]));
@@ -1274,7 +1403,6 @@ export default function App() {
     const timer=setInterval(loadNotifications,30000);
     return()=>{socket.disconnect();clearInterval(timer)};
   }, [user]);
-  const path=window.location.pathname;
   if(path==='/' || path.startsWith('/public')) return <PublicShell />;
   if(path.startsWith('/login')||path.startsWith('/member')) return <Login/>;
   const logout=()=>{

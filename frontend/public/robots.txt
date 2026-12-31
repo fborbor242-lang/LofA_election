@@ -1,0 +1,18 @@
+User-agent: *
+Allow: /
+Disallow: /admin
+Disallow: /member
+Disallow: /login
+Disallow: /public/status
+Disallow: /public/candidate-status
+Disallow: /public/vote
+Disallow: /public/register
+Disallow: /public/candidate-registration
+Disallow: /api/admin/
+Disallow: /api/member/
+Disallow: /api/voting/
+Disallow: /api/results/
+Disallow: /api/audit
+Disallow: /api/reports/
+
+Sitemap: https://lof-a-election.vercel.app/sitemap.xml
