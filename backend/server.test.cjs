@@ -194,7 +194,7 @@ test('health and public candidates endpoints work', async t => {
   assert.equal((await request('/api/public/voting/verify', {
     method: 'POST',
     body: { membershipId: 'LSA-2026-001', email: 'wrong@example.com', dateOfBirth: '1998-02-14' },
-  })).status, 403);
+  })).status, 409);
 
   const offsetDate = days => {
     const date = new Date();
@@ -313,6 +313,15 @@ test('health and public candidates endpoints work', async t => {
   const futureCandidateScheduleBody = await futureCandidateSchedule.json();
   assert.equal(futureCandidateSchedule.status, 200, JSON.stringify(futureCandidateScheduleBody));
   assert.equal(futureCandidateScheduleBody.status, 'Scheduled');
+  const futurePreparationSchedule = await saveSchedule('preparation', {
+    openDate: offsetDate(7),
+    openTime: '00:00',
+    closeDate: offsetDate(8),
+    closeTime: '23:59',
+    timezone: 'Africa/Kigali',
+  });
+  assert.equal(futurePreparationSchedule.status, 200);
+  assert.equal((await futurePreparationSchedule.json()).status, 'Scheduled');
   const futureVotingSchedule = await saveSchedule('voting', {
     openDate: offsetDate(9),
     openTime: '00:00',
@@ -473,6 +482,14 @@ test('health and public candidates endpoints work', async t => {
     timezone: 'Africa/Kigali',
   });
   assert.equal(completedCandidateSchedule.status, 200);
+  const completedPreparationSchedule = await saveSchedule('preparation', {
+    openDate: '2020-01-05',
+    openTime: '00:00',
+    closeDate: '2020-01-06',
+    closeTime: '00:00',
+    timezone: 'Africa/Kigali',
+  });
+  assert.equal(completedPreparationSchedule.status, 200);
   const electionOpening = rwandaWallTime(Date.now() - 2 * 60 * 1000);
   const electionClosing = rwandaWallTime(Date.now() + 60 * 60 * 1000);
   const savedElectionSchedule = await saveSchedule('election', {
@@ -484,31 +501,10 @@ test('health and public candidates endpoints work', async t => {
     timezone: 'Africa/Kigali',
   });
   assert.equal(savedElectionSchedule.status, 200);
-  assert.equal((await request('/api/elections/1', {
-    method: 'PUT',
-    token: loginBody.token,
-    body: { status: 'Draft' },
-  })).status, 200);
-  const beforeFinalization = await request('/api/public/voting/verify', {
-    method: 'POST',
-    body: { membershipId: 'LSA-2026-001', email: 'mary@example.com', dateOfBirth: '1998-02-14' },
-  });
-  assert.equal(beforeFinalization.status, 409);
-  assert.equal((await beforeFinalization.json()).error, 'Voting is not currently open.');
-  const finalizedElectionResponse = await request('/api/elections/1/finalize', {
-    method: 'POST',
-    token: loginBody.token,
-  });
-  assert.equal(finalizedElectionResponse.status, 200);
-  const finalizedElection = await finalizedElectionResponse.json();
-  assert.equal(finalizedElection.status, 'Open');
-  assert.equal(finalizedElection.startDate, `${electionOpening.date}T${electionOpening.time}`);
-  assert.equal(finalizedElection.endDate, `${electionClosing.date}T${electionClosing.time}`);
-  assert.equal((await request('/api/elections/1', {
-    method: 'PUT',
-    token: loginBody.token,
-    body: { status: 'Upcoming' },
-  })).status, 200);
+  assert.equal((await savedElectionSchedule.json()).status, 'Open');
+  const automaticallyOpenElection = await request('/api/elections', { token: loginBody.token }).then(response => response.json())
+    .then(elections => elections.find(election => election.id === 1));
+  assert.equal(automaticallyOpenElection.status, 'Open');
 
   const voterVerification = await request('/api/public/voting/verify', {
     method: 'POST',
@@ -638,7 +634,16 @@ test('health and public candidates endpoints work', async t => {
     body: { name: 'Election Records Test', startDate: '2027-01-01', endDate: '2027-01-02' },
   });
   assert.equal(createdElection.status, 201);
-  const createdElectionBody = await createdElection.json();
+  let createdElectionBody = await createdElection.json();
+  assert.equal(createdElectionBody.status, 'Scheduled');
+  const editedElection = await request(`/api/elections/${createdElectionBody.id}`, {
+    method: 'PUT',
+    token: loginBody.token,
+    body: { name: 'Election Records Test Updated' },
+  });
+  assert.equal(editedElection.status, 200);
+  createdElectionBody = await editedElection.json();
+  assert.equal(createdElectionBody.name, 'Election Records Test Updated');
   const electionExport = await request(`/api/elections/${createdElectionBody.id}/export`, { token: loginBody.token });
   assert.equal(electionExport.status, 200);
   assert.match(electionExport.headers.get('content-type'), /text\/csv/);
@@ -668,34 +673,29 @@ test('health and public candidates endpoints work', async t => {
     token: loginBody.token,
     body: { name: 'Published Election Test', startDate: '2027-01-01', endDate: '2027-01-02' },
   }).then(response => response.json());
-  await request(`/api/elections/${publishedElection.id}`, {
+  const directPublishAttempt = await request(`/api/elections/${publishedElection.id}`, {
     method: 'PUT',
     token: loginBody.token,
     body: { status: 'Published', published: true, certified: true },
   });
-  const unpublishedElection = await request(`/api/elections/${publishedElection.id}/unpublish`, {
+  assert.equal(directPublishAttempt.status, 400);
+  assert.equal((await request(`/api/elections/${publishedElection.id}/certify`, {
     method: 'POST',
     token: loginBody.token,
-  });
-  assert.equal(unpublishedElection.status, 200);
-  const unpublishedElectionBody = await unpublishedElection.json();
-  assert.equal(unpublishedElectionBody.published, false);
-  assert.equal(unpublishedElectionBody.status, 'Certified');
-  const republishedElection = await request(`/api/elections/${publishedElection.id}/publish`, {
+  })).status, 409);
+  assert.equal((await request(`/api/elections/${publishedElection.id}/publish`, {
     method: 'POST',
     token: loginBody.token,
-  });
-  assert.equal(republishedElection.status, 200);
-  assert.equal((await republishedElection.json()).published, true);
+  })).status, 409);
   assert.equal((await request(`/api/elections/${publishedElection.id}`, {
     method: 'DELETE',
     token: loginBody.token,
-  })).status, 409);
+  })).status, 204);
   assert.equal((await request(`/api/elections/${publishedElection.id}`, {
     method: 'PUT',
     token: loginBody.token,
     body: { testOnly: true },
-  })).status, 409);
+  })).status, 404);
 
   const invalidTestElection = await request('/api/elections', {
     method: 'POST',
@@ -711,12 +711,19 @@ test('health and public candidates endpoints work', async t => {
   assert.equal(testElectionResponse.status, 201);
   const testElection = await testElectionResponse.json();
   assert.equal(testElection.testOnly, true);
-  const certifiedTestElection = await request(`/api/elections/${testElection.id}`, {
+  const scheduledTestElection = await request('/api/election-schedules/registration', {
     method: 'PUT',
     token: loginBody.token,
-    body: { status: 'Published', published: true, certified: true },
+    body: {
+      electionId: testElection.id,
+      openDate: offsetDate(20),
+      openTime: '08:00',
+      closeDate: offsetDate(21),
+      closeTime: '17:00',
+      timezone: 'Africa/Kigali',
+    },
   });
-  assert.equal(certifiedTestElection.status, 200);
+  assert.equal(scheduledTestElection.status, 200);
   assert.equal((await request(`/api/elections/${testElection.id}`, {
     method: 'DELETE',
     token: loginBody.token,
@@ -756,6 +763,29 @@ test('health and public candidates endpoints work', async t => {
     },
   });
   assert.equal(scopedSchedule.status, 200);
+  assert.equal((await saveSchedule('candidate', {
+    electionId: scopedElection.id,
+    openDate: offsetDate(5),
+    openTime: '08:00',
+    closeDate: offsetDate(6),
+    closeTime: '17:00',
+    timezone: 'Africa/Kigali',
+  })).status, 200);
+  const preparationVoting = await request('/api/election-schedules/preparation-voting', {
+    method: 'PUT',
+    token: loginBody.token,
+    body: {
+      electionId: scopedElection.id,
+      preparation: { openDate: offsetDate(7), openTime: '08:00', closeDate: offsetDate(8), closeTime: '17:00', timezone: 'Africa/Kigali' },
+      voting: { openDate: offsetDate(9), openTime: '08:00', closeDate: offsetDate(10), closeTime: '17:00', timezone: 'Africa/Kigali' },
+    },
+  });
+  assert.equal(preparationVoting.status, 200);
+  const preparationVotingBody = await preparationVoting.json();
+  assert.equal(preparationVotingBody.preparation.electionId, scopedElection.id);
+  assert.equal(preparationVotingBody.voting.electionId, scopedElection.id);
+  const adminElectionResults = await request(`/api/elections/${scopedElection.id}/results`, { token: loginBody.token });
+  assert.equal(adminElectionResults.status, 200);
   assert.equal((await request(`/api/elections/${scopedElection.id}/schedules/registration/extend`, {
     method: 'PATCH',
     token: loginBody.token,

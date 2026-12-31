@@ -136,11 +136,11 @@ const scheduleStatus = schedule => {
   const bounds = scheduleBounds(schedule);
   if (!bounds) return 'Draft';
   if (Date.now() < bounds.start) return 'Scheduled';
-  if (Date.now() > bounds.end) return 'Closed';
+  if (Date.now() >= bounds.end) return 'Closed';
   return 'Open';
 };
 const scheduleIsOpen = schedule => scheduleStatus(schedule) === 'Open';
-const SCHEDULE_STAGES = ['registration', 'candidate', 'voting'];
+const SCHEDULE_STAGES = ['registration', 'candidate', 'preparation', 'voting'];
 const createElectionSchedules = electionId => Object.fromEntries(SCHEDULE_STAGES.map(stage => [stage, {
   electionId: Number(electionId),
   openDate: '',
@@ -150,13 +150,36 @@ const createElectionSchedules = electionId => Object.fromEntries(SCHEDULE_STAGES
   timezone: DEFAULT_SCHEDULE_TIMEZONE,
   status: 'Draft',
 }]));
-const schedulesForElection = electionId => state.schedules[String(electionId)] || createElectionSchedules(electionId);
+const schedulesForElection = electionId => ({
+  ...createElectionSchedules(electionId),
+  ...(state.schedules[String(electionId)] || {}),
+});
 const scheduleForElection = (electionId, stage) => schedulesForElection(electionId)[stage] || null;
 const singleElectionId = () => state.elections.length === 1 ? state.elections[0].id : null;
 const schedulesWithCurrentStatus = electionId => Object.fromEntries(Object.entries(schedulesForElection(electionId)).map(([stage, schedule]) => [
   stage,
   { ...schedule, status: scheduleStatus(schedule) },
 ]));
+const electionStatusForDisplay = election => {
+  if (election.published) return 'Published';
+  if (election.certified) return 'Completed';
+  const voting = scheduleForElection(election.id, 'voting');
+  if (scheduleBounds(voting)) {
+    const status = scheduleStatus(voting);
+    if (status === 'Closed') return 'Completed';
+    if (status === 'Scheduled' || status === 'Open' || status === 'Cancelled') return status;
+  }
+  const start = electionTimestamp(election.startDate);
+  const end = electionTimestamp(election.endDate);
+  if (start !== null && end !== null) {
+    if (Date.now() < start) return 'Scheduled';
+    if (Date.now() <= end) return 'Open';
+    return 'Completed';
+  }
+  if (election.status === 'Under Verification' || election.status === 'Closed') return 'Completed';
+  if (election.status === 'Upcoming') return 'Scheduled';
+  return election.status;
+};
 const activeSchedulesForStage = stage => Object.entries(state.schedules).flatMap(([electionId, schedules]) => {
   const schedule = schedules?.[stage];
   return schedule && scheduleIsOpen(schedule) ? [{ electionId: Number(electionId), schedule }] : [];
@@ -192,14 +215,21 @@ const identityMatchesMember = (body, member) =>
   String(member.dateOfBirth || '').slice(0, 10) === String(body.dateOfBirth || '').slice(0, 10);
 const identityVerifyLimiter = rateLimit({ windowMs: 15 * 60 * 1000, limit: 10, standardHeaders: true, legacyHeaders: false });
 const openElection = electionId => state.elections.find(election => {
+  if (electionId !== undefined && election.id !== Number(electionId)) return false;
+  if (election.published || election.certified || !['Open', 'Upcoming', 'Scheduled'].includes(election.status)) return false;
+  const votingSchedule = scheduleForElection(election.id, 'voting');
+  if (scheduleBounds(votingSchedule)) {
+    const preparation = scheduleForElection(election.id, 'preparation');
+    if (scheduleBounds(preparation) && scheduleStatus(preparation) !== 'Closed') return false;
+    return scheduleIsOpen(votingSchedule);
+  }
   const start = electionTimestamp(election.startDate);
   const end = electionTimestamp(election.endDate);
-  return (electionId === undefined || election.id === Number(electionId)) &&
-    ['Open', 'Upcoming'].includes(election.status) &&
+  return ['Open', 'Upcoming', 'Scheduled'].includes(election.status) &&
     start !== null &&
     end !== null &&
     Date.now() >= start &&
-    Date.now() <= end;
+    Date.now() < end;
 });
 const demoPassword = bcrypt.hashSync('Admin@123', 10);
 const state = {
@@ -220,6 +250,7 @@ const state = {
     { id: 2, name: 'Candidate B', membershipId: 'LSA-2026-002', electionId: 1, positionId: 1, position: 'President', phone: '+231 770 000 002', email: 'candidateb@example.com', biography: 'Community advocate.', manifesto: 'Unity, accountability and opportunity.', status: 'Approved' },
   ],
   elections: [{ id: 1, name: '2026 Lofa Students Association Election', startDate: '2026-12-20T08:00', endDate: '2026-12-30T18:00', status: 'Open', positions: [1, 2, 3], liveVisible: true, certified: false, published: false }],
+  electionSequence: 1,
   ballots: [],
   authorizations: [],
   audit: [{ id: 1, time: now(), action: 'System initialized', actor: 'System', type: 'success' }],
@@ -240,7 +271,11 @@ const state = {
 
 const nextMemberId = () => state.members.reduce((maxId, member) => Math.max(maxId, Number(member.id) || 0), 0) + 1;
 const nextCandidateId = () => state.candidates.reduce((maxId, candidate) => Math.max(maxId, Number(candidate.id) || 0), 0) + 1;
-const nextElectionId = () => state.elections.reduce((maxId, election) => Math.max(maxId, Number(election.id) || 0), 0) + 1;
+const nextElectionId = () => {
+  const nextId = Math.max(state.electionSequence || 0, ...state.elections.map(election => Number(election.id) || 0)) + 1;
+  state.electionSequence = nextId;
+  return nextId;
+};
 const nextContactMessageId = () => {
   const nextId = Math.max(
     Number(state.contactMessageSequence) || 1,
@@ -340,6 +375,7 @@ async function initPostgres() {
     if (snapshot.positions) state.positions = snapshot.positions;
     if (snapshot.candidates) state.candidates = snapshot.candidates;
     if (snapshot.elections) state.elections = snapshot.elections;
+    if (Number.isSafeInteger(snapshot.electionSequence) && snapshot.electionSequence >= 0) state.electionSequence = snapshot.electionSequence;
     if (snapshot.ballots) state.ballots = snapshot.ballots;
     if (snapshot.authorizations) state.authorizations = snapshot.authorizations;
     if (snapshot.audit) state.audit = snapshot.audit;
@@ -370,6 +406,10 @@ async function initPostgres() {
         }
       }
     }
+    state.schedules = Object.fromEntries(state.elections.map(election => [
+      String(election.id),
+      { ...createElectionSchedules(election.id), ...(state.schedules[String(election.id)] || {}) },
+    ]));
     if ((snapshot.workflowDataVersion || 0) < 1) {
       state.members = [];
       state.candidates = [];
@@ -401,6 +441,7 @@ async function persistState({ throwOnError = false } = {}) {
     positions: state.positions,
     candidates: state.candidates,
     elections: state.elections,
+    electionSequence: state.electionSequence,
     ballots: state.ballots,
     authorizations: state.authorizations,
     audit: state.audit,
@@ -511,7 +552,7 @@ app.get('/api/public/elections', (_req, res) => {
   res.json(state.elections.map(election => ({
     id: election.id,
     name: election.name,
-    status: election.status,
+    status: electionStatusForDisplay(election),
     startDate: election.startDate,
     endDate: election.endDate,
     published: Boolean(election.published),
@@ -522,7 +563,7 @@ app.get('/api/public/timetable', (_req, res) => {
   const elections = state.elections.map(e => ({
     id: e.id,
     name: e.name,
-    status: e.status,
+    status: electionStatusForDisplay(e),
     startDate: e.startDate,
     endDate: e.endDate,
     certified: e.certified,
@@ -926,7 +967,7 @@ app.post('/api/members', auth(['admin', 'superadmin']), (req, res) => {
   const member = { id: seq, ...req.body, electionIds: [activeSchedule.electionId], dateOfBirth: String(req.body.dateOfBirth).slice(0, 10), membershipId: req.body.membershipId || `LSA-${new Date().getFullYear()}-${String(seq).padStart(3, '0')}`, status: req.body.status || 'Approved', registrationDate: req.body.registrationDate || now().slice(0, 10) };
   if (state.members.some(m => String(m.membershipId).toLowerCase() === String(member.membershipId).toLowerCase()) || state.members.some(m => String(m.email || '').toLowerCase() === String(member.email || '').toLowerCase())) return res.status(409).json({ error: 'Duplicate member ID or email' });
   state.members.push(member);
-  audit(`Member registered: ${member.name}`, req.user.name);
+  audit(`Member registered: ${member.name}`, req.user.name, 'success', { electionId: activeSchedule.electionId, memberId: member.id, referenceType: 'member', referenceId: member.id });
   persistState();
   res.status(201).json(member);
 });
@@ -946,7 +987,7 @@ app.put('/api/members/:id', auth(['admin', 'superadmin']), (req, res) => {
   if (state.members[i].status === 'Approved' && !state.members[i].membershipId) {
     state.members[i].membershipId = `LSA-${new Date().getFullYear()}-${String(state.members[i].id).padStart(3, '0')}`;
   }
-  audit(`Member updated: ${state.members[i].name}`, req.user.name);
+  audit(`Member updated: ${state.members[i].name}`, req.user.name, 'success', { electionIds: updatedMember.electionIds || [], memberId: updatedMember.id, status: updatedMember.status, referenceType: 'member', referenceId: updatedMember.id });
   persistState();
   res.json(state.members[i]);
 });
@@ -989,7 +1030,7 @@ app.post('/api/candidates', auth(['admin', 'superadmin']), candidateUploadFields
     documents,
   };
   state.candidates.push(candidate);
-  audit(`Candidate nomination submitted: ${candidate.name}`, req.user.name);
+  audit(`Candidate nomination submitted: ${candidate.name}`, req.user.name, 'success', { electionId: candidate.electionId, candidateId: candidate.id, referenceType: 'candidate', referenceId: candidate.id });
   persistState();
   state.notifications.unshift({ id: state.notifications.length + 1, role: 'admin', title: 'Candidate added by administrator', message: `${candidate.name} was added for ${position.name}.`, read: false, time: now() });
   io.emit('notification', { role: 'admin', title: 'Candidate added by administrator', message: `${candidate.name} was added for ${position.name}.` });
@@ -1003,7 +1044,7 @@ app.put('/api/candidates/:id', auth(['admin', 'superadmin']), (req, res) => {
     return res.status(400).json({ error: 'Invalid candidate status' });
   }
   state.candidates[i] = { ...state.candidates[i], ...req.body };
-  audit(`Candidate updated: ${state.candidates[i].name}`, req.user.name);
+  audit(`Candidate updated: ${state.candidates[i].name}`, req.user.name, 'success', { electionId: state.candidates[i].electionId, candidateId: state.candidates[i].id, status: state.candidates[i].status, referenceType: 'candidate', referenceId: state.candidates[i].id });
   if (req.body.status) {
     const notification = {
       id: state.notifications.length + 1,
@@ -1071,7 +1112,17 @@ app.delete('/api/positions/:id', auth(['admin', 'superadmin']), (req, res) => {
   res.status(204).end();
 });
 
-app.get('/api/elections', auth(['admin', 'superadmin', 'committee']), (_req, res) => res.json(state.elections));
+app.get('/api/elections', auth(['admin', 'superadmin', 'committee']), (_req, res) => res.json(state.elections.map(election => {
+  const eligible = state.members.filter(member => member.status === 'Approved' && (member.electionIds || []).includes(election.id)).length;
+  const voting = scheduleForElection(election.id, 'voting');
+  return {
+    ...election,
+    status: electionStatusForDisplay(election),
+    electionDate: voting.openDate || election.startDate || '',
+    totalRegisteredVoters: eligible,
+    totalVotesCast: state.ballots.filter(ballot => ballot.electionId === election.id).length,
+  };
+})));
 app.post('/api/elections', auth(['admin', 'superadmin']), (req, res) => {
   if (req.body.testOnly !== undefined && typeof req.body.testOnly !== 'boolean') return res.status(400).json({ error: 'Test election must be true or false.' });
   if (req.body.testOnly === true && req.body.status && req.body.status !== 'Draft') {
@@ -1079,29 +1130,40 @@ app.post('/api/elections', auth(['admin', 'superadmin']), (req, res) => {
   }
   if (!String(req.body.name || '').trim()) return res.status(400).json({ error: 'Election name is required.' });
   const electionId = nextElectionId();
-  const election = { id: electionId, name: String(req.body.name).trim(), startDate: '', endDate: '', status: 'Draft', positions: req.body.positions || state.positions.map(p => p.id), liveVisible: true, certified: false, published: false, testOnly: req.body.testOnly === true };
+  const election = { id: electionId, name: String(req.body.name).trim(), startDate: '', endDate: '', status: req.body.testOnly === true ? 'Draft' : 'Scheduled', positions: req.body.positions || state.positions.map(p => p.id), liveVisible: true, certified: false, published: false, publishedAt: null, publishedBy: null, testOnly: req.body.testOnly === true };
   state.elections.push(election);
   state.schedules[String(electionId)] = createElectionSchedules(electionId);
-  audit(`Election created: ${election.name}`, req.user.name);
+  audit(`Election created: ${election.name}`, req.user.name, 'success', { electionId, referenceType: 'election', referenceId: electionId });
   persistState();
   res.status(201).json(election);
 });
 app.put('/api/elections/:id', auth(['admin', 'superadmin']), (req, res) => {
   const i = state.elections.findIndex(e => e.id === Number(req.params.id));
   if (i < 0) return res.status(404).json({ error: 'Election not found' });
+  const unsupportedFields = Object.keys(req.body).filter(field => !['name', 'testOnly'].includes(field));
+  if (unsupportedFields.length) return res.status(400).json({ error: 'Only election name and test-election designation can be edited. Use the workflow actions to change election status.' });
+  if (req.body.name !== undefined && !String(req.body.name).trim()) return res.status(400).json({ error: 'Election name is required.' });
   if (req.body.testOnly !== undefined && typeof req.body.testOnly !== 'boolean') return res.status(400).json({ error: 'Test election must be true or false.' });
   if (req.body.testOnly === true && state.elections[i].testOnly !== true) {
     const election = state.elections[i];
+    const hasSchedule = SCHEDULE_STAGES.some(stage => scheduleBounds(scheduleForElection(election.id, stage)));
     if (
-      election.status !== 'Draft' ||
+      !['Draft', 'Scheduled'].includes(election.status) ||
       election.published ||
       election.certified ||
+      hasSchedule ||
+      state.members.some(member => (member.electionIds || []).includes(election.id)) ||
+      state.candidates.some(candidate => candidate.electionId === election.id) ||
       state.ballots.some(ballot => ballot.electionId === election.id) ||
       state.authorizations.some(authorization => authorization.electionId === election.id)
-    ) return res.status(409).json({ error: 'Only draft elections with no voting activity can be marked as test elections.' });
+    ) return res.status(409).json({ error: 'Only elections without schedules or related member, candidate, or voting activity can be marked as test elections.' });
   }
-  state.elections[i] = { ...state.elections[i], ...req.body };
-  audit(`Election updated: ${state.elections[i].name}`, req.user.name);
+  state.elections[i] = {
+    ...state.elections[i],
+    ...req.body,
+    ...(req.body.name !== undefined ? { name: String(req.body.name).trim() } : {}),
+  };
+  audit(`Election updated: ${state.elections[i].name}`, req.user.name, 'success', { electionId: state.elections[i].id, referenceType: 'election', referenceId: state.elections[i].id });
   persistState();
   io.emit('election-update', state.elections[i]);
   res.json(state.elections[i]);
@@ -1169,9 +1231,13 @@ app.delete('/api/elections/:id', auth(['admin', 'superadmin']), (req, res) => {
   if (index < 0) return res.status(404).json({ error: 'Election not found' });
   const election = state.elections[index];
   const developmentTestDelete = state.settings.developmentMode === true && election.testOnly === true;
+  if (election.testOnly === true && !developmentTestDelete) {
+    return res.status(409).json({ error: 'Test elections can only be deleted while Development Mode is enabled.' });
+  }
   if (!developmentTestDelete) {
-    if (election.status !== 'Draft' || election.published || election.certified) {
-      return res.status(409).json({ error: 'Only draft elections that have not been certified or published can be deleted.' });
+    const hasCandidateRecords = state.candidates.some(candidate => candidate.electionId === election.id);
+    if (!['Draft', 'Scheduled'].includes(election.status) || election.published || election.certified || hasCandidateRecords) {
+      return res.status(409).json({ error: 'Only uncompleted elections with no candidate or voting activity can be deleted.' });
     }
     if (
       state.ballots.some(ballot => ballot.electionId === election.id) ||
@@ -1205,7 +1271,7 @@ app.patch('/api/election-schedules/:stage/cancel', auth(['admin', 'superadmin'])
   if (!scheduleBounds(schedule)) return res.status(409).json({ error: 'There is no saved schedule to cancel.' });
   schedule.status = 'Cancelled';
   if (stage === 'voting') election.status = 'Cancelled';
-  audit(`${stage} schedule cancelled for election ${election.name}`, req.user.name);
+  audit(`${stage} schedule cancelled for election ${election.name}`, req.user.name, 'success', { electionId, stage, referenceType: 'schedule', referenceId: electionId });
   persistState();
   io.emit('schedule-update', state.schedules);
   res.json(schedule);
@@ -1226,10 +1292,67 @@ app.delete('/api/election-schedules/:stage', auth(['admin', 'superadmin']), (req
     election.endDate = '';
     election.status = 'Draft';
   }
-  audit(`${stage} schedule deleted for election ${election.name}`, req.user.name);
+  audit(`${stage} schedule deleted for election ${election.name}`, req.user.name, 'success', { electionId, stage, referenceType: 'schedule', referenceId: electionId });
   persistState();
   io.emit('schedule-update', state.schedules);
   res.json(scheduleForElection(electionId, stage));
+});
+app.put('/api/election-schedules/preparation-voting', auth(['admin', 'superadmin']), async (req, res) => {
+  const electionId = Number(req.body.electionId);
+  const election = state.elections.find(item => item.id === electionId);
+  if (!election) return res.status(404).json({ error: 'Select a valid election before scheduling this stage.' });
+  if (election.certified || election.published) return res.status(409).json({ error: 'A completed election cannot be rescheduled.' });
+  const preparation = req.body.preparation;
+  const voting = req.body.voting;
+  if (!scheduleBounds(preparation) || !scheduleBounds(voting)) {
+    return res.status(400).json({ error: 'Provide valid preparation and voting start and closing dates and times.' });
+  }
+  if (preparation.timezone !== DEFAULT_SCHEDULE_TIMEZONE || voting.timezone !== DEFAULT_SCHEDULE_TIMEZONE) {
+    return res.status(400).json({ error: `Election schedules must use ${DEFAULT_SCHEDULE_TIMEZONE}.` });
+  }
+  const existing = schedulesForElection(electionId);
+  const candidateBounds = scheduleBounds(existing.candidate);
+  const preparationBounds = scheduleBounds(preparation);
+  const votingBounds = scheduleBounds(voting);
+  if (!candidateBounds) return res.status(409).json({ error: 'Schedule candidate registration before election preparation.' });
+  if (preparationBounds.start <= candidateBounds.end) {
+    return res.status(409).json({ error: 'Election preparation must start after candidate registration closes.' });
+  }
+  if (votingBounds.start <= preparationBounds.end) {
+    return res.status(409).json({ error: 'Voting must start after election preparation closes.' });
+  }
+  if (votingBounds.end <= Date.now()) {
+    return res.status(409).json({ error: 'The voting period has already ended. Choose a future closing time.' });
+  }
+  const savedPreparation = {
+    ...existing.preparation,
+    ...preparation,
+    electionId,
+    status: scheduleStatus({ ...preparation, status: 'Scheduled' }),
+  };
+  const savedVoting = {
+    ...existing.voting,
+    ...voting,
+    electionId,
+    status: scheduleStatus({ ...voting, status: 'Scheduled' }),
+  };
+  state.schedules[String(electionId)] = {
+    ...existing,
+    preparation: savedPreparation,
+    voting: savedVoting,
+  };
+  election.startDate = `${savedVoting.openDate}T${savedVoting.openTime}`;
+  election.endDate = `${savedVoting.closeDate}T${savedVoting.closeTime}`;
+  election.status = savedVoting.status === 'Open' ? 'Open' : 'Scheduled';
+  audit(`preparation schedule saved for election ${election.name}`, req.user.name, 'success', { electionId, stage: 'preparation', referenceType: 'schedule', referenceId: electionId });
+  audit(`voting schedule saved for election ${election.name}`, req.user.name, 'success', { electionId, stage: 'voting', referenceType: 'schedule', referenceId: electionId });
+  await persistState({ throwOnError: true }).catch(error => {
+    console.error('Could not persist preparation and voting schedules:', error);
+    throw error;
+  });
+  io.emit('schedule-update', state.schedules);
+  io.emit('election-update', election);
+  res.json({ preparation: savedPreparation, voting: savedVoting });
 });
 app.put('/api/election-schedules/:stage', auth(['admin', 'superadmin']), (req, res) => {
   const stage = req.params.stage === 'election' ? 'voting' : req.params.stage;
@@ -1237,15 +1360,18 @@ app.put('/api/election-schedules/:stage', auth(['admin', 'superadmin']), (req, r
   const election = state.elections.find(item => item.id === electionId);
   if (!SCHEDULE_STAGES.includes(stage)) return res.status(404).json({ error: 'Unknown election stage' });
   if (!election) return res.status(404).json({ error: 'Select a valid election before scheduling.' });
+  if (req.body.timezone && req.body.timezone !== DEFAULT_SCHEDULE_TIMEZONE) {
+    return res.status(400).json({ error: `Election schedules must use ${DEFAULT_SCHEDULE_TIMEZONE}.` });
+  }
   if (!scheduleBounds(req.body)) {
     return res.status(400).json({ error: 'Set valid opening and closing dates, times, and timezone before scheduling this stage.' });
   }
   const electionSchedules = schedulesForElection(electionId);
   if (stage === 'voting' && (election.certified || election.published)) return res.status(409).json({ error: 'A certified or published election cannot be rescheduled.' });
   if (stage === 'voting' && scheduleBounds(req.body).end <= Date.now()) return res.status(409).json({ error: 'The voting period has already ended. Choose a future closing time.' });
-  const updatedSchedule = { ...electionSchedules[stage], ...req.body, electionId };
+  const updatedSchedule = { ...electionSchedules[stage], ...req.body, timezone: DEFAULT_SCHEDULE_TIMEZONE, electionId };
   const proposedSchedules = { ...electionSchedules, [stage]: updatedSchedule };
-  const stageOrder = ['registration', 'candidate', 'voting'];
+  const stageOrder = ['registration', 'candidate', 'preparation', 'voting'];
   const stageIndex = stageOrder.indexOf(stage);
   if (stageIndex > 0 && !scheduleBounds(proposedSchedules[stageOrder[stageIndex - 1]])) {
     return res.status(409).json({ error: `Schedule ${stageOrder[stageIndex - 1]} before ${stage}.` });
@@ -1267,7 +1393,7 @@ app.put('/api/election-schedules/:stage', auth(['admin', 'superadmin']), (req, r
     election.endDate = `${schedule.closeDate}T${schedule.closeTime || '23:59'}`;
     election.status = scheduleStatus(schedule) === 'Open' ? 'Open' : 'Upcoming';
   }
-  audit(`${stage} schedule saved for election ${election.name}`, req.user.name);
+  audit(`${stage} schedule saved for election ${election.name}`, req.user.name, 'success', { electionId, stage, referenceType: 'schedule', referenceId: electionId });
   persistState();
   io.emit('schedule-update', state.schedules);
   io.emit('election-update', election);
@@ -1303,7 +1429,7 @@ app.patch('/api/elections/:id/schedules/:stage/extend', auth(['admin', 'superadm
     if (updated.status === 'Open' && ['Closed', 'Cancelled'].includes(election.status)) election.status = 'Open';
     else if (updated.status === 'Scheduled' && election.status === 'Closed') election.status = 'Upcoming';
   }
-  audit(`${stage} period extended for election ${election.name} through ${closeDate} ${closeTime || '23:59'} ${updated.timezone}`, req.user.name);
+  audit(`${stage} period extended for election ${election.name} through ${closeDate} ${closeTime || '23:59'} ${updated.timezone}`, req.user.name, 'success', { electionId, stage, referenceType: 'schedule', referenceId: electionId });
   persistState();
   io.emit('schedule-update', state.schedules);
   io.emit('election-update', election);
@@ -1323,11 +1449,15 @@ app.post('/api/elections/:id/finalize', auth(['admin', 'superadmin']), (req, res
 app.post('/api/elections/:id/certify', auth(['admin', 'superadmin', 'committee']), (req, res) => {
   const election = state.elections.find(e => e.id === Number(req.params.id));
   if (!election) return res.status(404).json({ error: 'Election not found' });
-  if (!['Under Verification', 'Closed'].includes(election.status)) return res.status(409).json({ error: 'Election must be closed and under verification before certification.' });
+  const voting = scheduleForElection(election.id, 'voting');
+  if (!['Under Verification', 'Closed', 'Completed'].includes(election.status) && scheduleStatus(voting) !== 'Closed') {
+    return res.status(409).json({ error: 'Election must be completed before results can be verified.' });
+  }
   election.status = 'Certified';
   election.certified = true;
   election.certifiedAt = now();
-  audit(`Election results certified: ${election.name}`, req.user.name);
+  election.verifiedBy = req.user.name;
+  audit(`Election results verified: ${election.name}`, req.user.name, 'success', { electionId: election.id, referenceType: 'election', referenceId: election.id });
   persistState();
   res.json(election);
 });
@@ -1339,7 +1469,8 @@ app.post('/api/elections/:id/publish', auth(['superadmin']), (req, res) => {
   election.status = 'Published';
   election.published = true;
   election.publishedAt = now();
-  audit(`Final results published: ${election.name}`, req.user.name);
+  election.publishedBy = req.user.name;
+  audit(`Final results published: ${election.name}`, req.user.name, 'success', { electionId: election.id, publishedAt: election.publishedAt, publishedBy: election.publishedBy, referenceType: 'election', referenceId: election.id });
   persistState();
   io.emit('final-results-published', election);
   res.json(election);
@@ -1360,6 +1491,12 @@ function resultData(election) {
   const eligible = state.members.filter(m => m.status === 'Approved' && (m.electionIds || []).includes(election.id)).length;
   return { election, positions, eligibleVoters: eligible, ballotsSubmitted: validBallots.length, turnout: eligible ? Number((validBallots.length / eligible * 100).toFixed(1)) : 0 };
 }
+
+app.get('/api/elections/:id/results', auth(['admin', 'superadmin', 'committee']), (req, res) => {
+  const election = state.elections.find(item => item.id === Number(req.params.id));
+  if (!election) return res.status(404).json({ error: 'Election not found.' });
+  res.json(resultData(election));
+});
 
 app.get('/api/results/live/:electionId', auth(), (req, res) => {
   if (!['admin', 'superadmin'].includes(req.user.role)) return res.status(403).json({ error: 'Live results are restricted to administrators.' });
@@ -1496,22 +1633,22 @@ function updateElectionSchedules() {
       schedule.status = nextStatus;
       schedulesChanged = true;
       if (nextStatus === 'Open' || nextStatus === 'Closed') {
-        audit(`${stage} schedule ${nextStatus.toLowerCase()} automatically for election ${election?.name || electionId}`);
+        audit(`${stage} schedule ${nextStatus.toLowerCase()} automatically for election ${election?.name || electionId}`, 'System', 'success', { electionId: Number(electionId), stage, referenceType: 'schedule', referenceId: Number(electionId) });
       }
     }
   }
   for (const election of state.elections) {
     const open = electionTimestamp(election.startDate);
     const close = electionTimestamp(election.endDate);
-    if (open !== null && nowMs >= open && election.status === 'Upcoming') {
+    if (open !== null && nowMs >= open && ['Upcoming', 'Scheduled'].includes(election.status)) {
       election.status = 'Open';
-      audit(`Election opened automatically: ${election.name}`);
+      audit(`Election opened automatically: ${election.name}`, 'System', 'success', { electionId: election.id, referenceType: 'election', referenceId: election.id });
       io.emit('election-update', election);
       persistState();
     }
-    if (close !== null && nowMs >= close && ['Open', 'Upcoming'].includes(election.status)) {
+    if (close !== null && nowMs >= close && ['Open', 'Upcoming', 'Scheduled'].includes(election.status)) {
       election.status = 'Under Verification';
-      audit(`Election closed automatically: ${election.name}`);
+      audit(`Election closed automatically: ${election.name}`, 'System', 'success', { electionId: election.id, referenceType: 'election', referenceId: election.id });
       io.emit('election-update', election);
       persistState();
     }
