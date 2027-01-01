@@ -1051,12 +1051,13 @@ function GenericPage({ name }) {
   const [settingsError,setSettingsError]=useState('');
   const [settingsLoading,setSettingsLoading]=useState(true);
   const [settingsSaving,setSettingsSaving]=useState(false);
-  const [smtpSettings,setSmtpSettings]=useState({configured:false,email:''});
-  const [smtpAppPassword,setSmtpAppPassword]=useState('');
-  const [smtpLoading,setSmtpLoading]=useState(true);
-  const [smtpSaving,setSmtpSaving]=useState(false);
-  const [smtpError,setSmtpError]=useState('');
-  const [smtpSuccess,setSmtpSuccess]=useState('');
+  const [gmailSettings,setGmailSettings]=useState({configured:false,email:'',relayUrl:''});
+  const [gmailRelayUrl,setGmailRelayUrl]=useState('');
+  const [gmailRelaySecret,setGmailRelaySecret]=useState('');
+  const [gmailLoading,setGmailLoading]=useState(true);
+  const [gmailSaving,setGmailSaving]=useState(false);
+  const [gmailError,setGmailError]=useState('');
+  const [gmailSuccess,setGmailSuccess]=useState('');
   const [reportError,setReportError]=useState('');
   const [reportBusy,setReportBusy]=useState(false);
   useEffect(()=>{
@@ -1067,10 +1068,10 @@ function GenericPage({ name }) {
         .then(value=>{if(active){setSettings({...value,developmentMode:value.developmentMode===true});setSettingsError('');}})
         .catch(error=>{if(active)setSettingsError(error.message);})
         .finally(()=>{if(active)setSettingsLoading(false);});
-      api('/api/settings/smtp')
-        .then(value=>{if(active)setSmtpSettings({configured:value.configured===true,email:value.email||''});})
-        .catch(error=>{if(active)setSmtpError(error.message);})
-        .finally(()=>{if(active)setSmtpLoading(false);});
+      api('/api/settings/gmail')
+        .then(value=>{if(active){setGmailSettings({configured:value.configured===true,email:value.email||'',relayUrl:value.relayUrl||''});setGmailRelayUrl(value.relayUrl||'');}})
+        .catch(error=>{if(active)setGmailError(error.message);})
+        .finally(()=>{if(active)setGmailLoading(false);});
       return()=>{active=false;};
     }
     api(name==='Audit Logs'?'/api/audit':`/api/reports/${statusClass(name).replaceAll('-','-')}`).then(d=>setRows(Array.isArray(d)?d:(d&&Array.isArray(d.audit)?d.audit:[]))).catch(()=>setRows([]));
@@ -1104,23 +1105,24 @@ function GenericPage({ name }) {
       setSettingsSaving(false);
     }
   };
-  const saveSmtpSettings=async event=>{
+  const saveGmailRelay=async event=>{
     event.preventDefault();
-    setSmtpSaving(true);
-    setSmtpError('');
-    setSmtpSuccess('');
+    setGmailSaving(true);
+    setGmailError('');
+    setGmailSuccess('');
     try {
-      const updated=await api('/api/settings/smtp',{
+      const updated=await api('/api/settings/gmail',{
         method:'PUT',
-        body:JSON.stringify({email:smtpSettings.email,appPassword:smtpAppPassword}),
+        body:JSON.stringify({relayUrl:gmailRelayUrl,sharedSecret:gmailRelaySecret}),
       },{retryNetworkErrors:false});
-      setSmtpSettings(updated);
-      setSmtpAppPassword('');
-      setSmtpSuccess('Gmail settings verified and saved. Password reset emails are ready.');
+      setGmailSettings(updated);
+      setGmailRelayUrl(updated.relayUrl);
+      setGmailRelaySecret('');
+      setGmailSuccess(`Gmail relay verified and connected: ${updated.email}`);
     } catch(error) {
-      setSmtpError(error.message);
+      setGmailError(error.message);
     } finally {
-      setSmtpSaving(false);
+      setGmailSaving(false);
     }
   };
   const generateReport=async(type,format)=>{
@@ -1171,15 +1173,16 @@ function GenericPage({ name }) {
     <div className="settings-grid"><label>Association name<input value="LOFA STUDENTS ASSOCIATION" readOnly/></label><label>Live results visibility<select><option>Committee and public</option><option>Committee only</option></select></label><label>Default position selection<select><option>One candidate per position</option><option>Multiple candidates per position</option></select></label><button className="primary">Save Settings</button></div>
     <section className="development-mode-card"><div className="development-mode-controls"><h3>Development Mode</h3><span className="development-mode-label">{settings.developmentMode?'Enabled':'Disabled'}</span><button className={`development-mode-toggle ${settings.developmentMode?'enabled':''}`} type="button" role="switch" aria-checked={settings.developmentMode} disabled={settingsLoading||settingsSaving} onClick={toggleDevelopmentMode}>{settingsLoading?'Loading...':settingsSaving?'Saving...':settings.developmentMode?'ON':'OFF'}</button></div><p>Allows the administrator to delete test elections regardless of their status during system development and testing.</p><small>Only elections explicitly marked as test elections can bypass published or certified election protections.</small></section>
     <section className="settings-email-card">
-      <div className="settings-email-heading"><div><h3>Password Reset Email</h3><p>Connect a Gmail account to send secure administrator reset links.</p></div><span className={`settings-email-status ${smtpSettings.configured?'configured':''}`}>{smtpLoading?'Checking...':smtpSettings.configured?`Verified: ${smtpSettings.email}`:'Not configured'}</span></div>
-      {smtpError&&<div className="alert error" role="alert">{smtpError}</div>}
-      {smtpSuccess&&<div className="status-result" role="status">{smtpSuccess}</div>}
-      <form className="settings-grid settings-email-form" onSubmit={saveSmtpSettings}>
-        <label>Gmail account email<input type="email" autoComplete="email" value={smtpSettings.email} onChange={event=>setSmtpSettings({...smtpSettings,email:event.target.value})} required/></label>
-        <label>16-character Google App Password<input type="password" autoComplete="new-password" minLength={16} maxLength={19} value={smtpAppPassword} onChange={event=>setSmtpAppPassword(event.target.value)} placeholder={smtpSettings.configured?'Enter a new app password to update':'Paste the 16-character app password'} required/></label>
-        <button className="primary" type="submit" disabled={smtpLoading||smtpSaving}>{smtpSaving?'Verifying and saving...':'Save Email Settings'}</button>
+      <div className="settings-email-heading"><div><h3>Password Reset Email</h3><p>Connect Gmail through a secure Google Apps Script relay over HTTPS.</p></div><span className={`settings-email-status ${gmailSettings.configured?'configured':''}`}>{gmailLoading?'Checking...':gmailSettings.configured?`Connected: ${gmailSettings.email}`:'Not connected'}</span></div>
+      {gmailError&&<div className="alert error" role="alert">{gmailError}</div>}
+      {gmailSuccess&&<div className="status-result" role="status">{gmailSuccess}</div>}
+      <p className="settings-email-help">Deploy the provided Google Apps Script as a Web App (execute as you; access: anyone). In its Script Properties, set GMAIL_RELAY_SECRET to a random 32+ character secret and GMAIL_SENDER_EMAIL to your Gmail address.</p>
+      <form className="settings-grid settings-email-form" onSubmit={saveGmailRelay}>
+        <label>Apps Script Web App URL<input type="url" value={gmailRelayUrl} onChange={event=>setGmailRelayUrl(event.target.value)} placeholder="https://script.google.com/macros/s/.../exec" required/></label>
+        <label>Shared relay secret<input type="password" autoComplete="new-password" minLength={32} maxLength={128} value={gmailRelaySecret} onChange={event=>setGmailRelaySecret(event.target.value)} placeholder={gmailSettings.configured?'Enter the current/new shared secret':'Paste the Script Properties secret'} required/></label>
+        <button className="primary" type="submit" disabled={gmailLoading||gmailSaving}>{gmailSaving?'Verifying and saving...':'Verify & Save Gmail Relay'}</button>
       </form>
-      <p className="settings-email-help">Use a Google App Password, not your normal Google password. Passwords are encrypted before storage and are never shown again.</p>
+      <p className="settings-email-help">The app sends mail to the relay over HTTPS. The shared secret is encrypted before storage and never returned. Copy the script from <code>backend/google-apps-script.js</code>.</p>
     </section>
   </>;
   return <><PageHeader title={titles[name]?.[0]||name} subtitle={titles[name]?.[1]}/><section className="panel">

@@ -9,7 +9,6 @@ const { Pool } = require('pg');
 const http = require('http');
 const { Server } = require('socket.io');
 const crypto = require('crypto');
-const nodemailer = require('nodemailer');
 const path = require('path');
 const fs = require('fs');
 const multer = require('multer');
@@ -24,11 +23,11 @@ const settingsEncryptionKey = settingsEncryptionSecret &&
   ? crypto.createHash('sha256').update('lofa-settings-encryption-v1\0').update(settingsEncryptionSecret).digest()
   : null;
 
-function encryptSmtpPassword(password) {
-  if (!settingsEncryptionKey) throw new Error('Configure SETTINGS_ENCRYPTION_KEY or a non-default JWT_SECRET before saving email credentials.');
+function encryptSettingsSecret(secret) {
+  if (!settingsEncryptionKey) throw new Error('Configure SETTINGS_ENCRYPTION_KEY or a non-default JWT_SECRET before connecting Gmail.');
   const iv = crypto.randomBytes(12);
   const cipher = crypto.createCipheriv('aes-256-gcm', settingsEncryptionKey, iv);
-  const encrypted = Buffer.concat([cipher.update(password, 'utf8'), cipher.final()]);
+  const encrypted = Buffer.concat([cipher.update(secret, 'utf8'), cipher.final()]);
   return {
     iv: iv.toString('base64'),
     tag: cipher.getAuthTag().toString('base64'),
@@ -36,8 +35,8 @@ function encryptSmtpPassword(password) {
   };
 }
 
-function decryptSmtpPassword(encrypted) {
-  if (!settingsEncryptionKey) throw new Error('Email credentials cannot be decrypted without the configured settings encryption key.');
+function decryptSettingsSecret(encrypted) {
+  if (!settingsEncryptionKey) throw new Error('Gmail credentials cannot be decrypted without the configured settings encryption key.');
   const decipher = crypto.createDecipheriv('aes-256-gcm', settingsEncryptionKey, Buffer.from(encrypted.iv, 'base64'));
   decipher.setAuthTag(Buffer.from(encrypted.tag, 'base64'));
   return Buffer.concat([
@@ -46,19 +45,64 @@ function decryptSmtpPassword(encrypted) {
   ]).toString('utf8');
 }
 
-function createGmailTransport(email, password) {
-  if (process.env.NODE_ENV === 'test') {
-    return { verify: async () => true, sendMail: async () => ({ messageId: 'test-message' }) };
+function parseGmailRelayUrl(value) {
+  try {
+    const url = new URL(String(value));
+    if (
+      url.protocol !== 'https:' ||
+      url.hostname !== 'script.google.com' ||
+      !/^\/macros\/s\/[A-Za-z0-9_-]+\/exec$/.test(url.pathname) ||
+      url.username ||
+      url.password ||
+      url.port ||
+      url.search ||
+      url.hash
+    ) return null;
+    return url;
+  } catch {
+    return null;
   }
-  return nodemailer.createTransport({
-    host: 'smtp.gmail.com',
-    port: 465,
-    secure: true,
-    connectionTimeout: 10000,
-    greetingTimeout: 10000,
-    socketTimeout: 15000,
-    auth: { user: email, pass: password },
-  });
+}
+
+async function callGmailRelay(url, secret, payload) {
+  if (process.env.NODE_ENV === 'test') return { ok: true, email: 'admin@gmail.com' };
+  const relayUrl = parseGmailRelayUrl(url);
+  if (!relayUrl) throw new Error('Configured Gmail relay URL is invalid.');
+  const controller = new AbortController();
+  const timeout = setTimeout(() => controller.abort(), 15000);
+  try {
+    const response = await fetch(relayUrl.href, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ ...payload, secret }),
+      signal: controller.signal,
+    });
+    const result = await response.json();
+    if (!response.ok || result.ok !== true) {
+      const error = new Error('Gmail relay rejected the request.');
+      error.code = result.error || `HTTP_${response.status}`;
+      throw error;
+    }
+    return result;
+  } finally {
+    clearTimeout(timeout);
+  }
+}
+
+async function sendPasswordResetEmail(to, resetUrl) {
+  await callGmailRelay(
+    state.settings.gmailRelayUrl,
+    decryptSettingsSecret(state.settings.gmailRelaySecretEncrypted),
+    {
+      action: 'send',
+      to,
+      resetUrl,
+    }
+  );
+}
+
+function isValidEmail(value) {
+  return typeof value === 'string' && value.length <= 254 && /^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(value);
 }
 
 const app = express();
@@ -422,6 +466,7 @@ async function initPostgres() {
   const saved = await pool.query("SELECT value FROM app_state WHERE key = 'runtime-state'");
   let scheduleTimezoneUpdated = false;
   let electionIdNormalized = false;
+  let legacyMailSettingsRemoved = false;
   if (saved.rows.length) {
     const snapshot = saved.rows[0].value;
     if (snapshot.users) state.users = snapshot.users;
@@ -436,6 +481,18 @@ async function initPostgres() {
     if (snapshot.contactMessages) state.contactMessages = snapshot.contactMessages;
     if (snapshot.contactMessageSequence) state.contactMessageSequence = snapshot.contactMessageSequence;
     if (snapshot.settings) state.settings = { ...state.settings, ...snapshot.settings };
+    if (
+      'smtpEmail' in state.settings ||
+      'smtpAppPasswordEncrypted' in state.settings ||
+      'gmailEmail' in state.settings ||
+      'gmailRefreshTokenEncrypted' in state.settings
+    ) {
+      delete state.settings.smtpEmail;
+      delete state.settings.smtpAppPasswordEncrypted;
+      delete state.settings.gmailEmail;
+      delete state.settings.gmailRefreshTokenEncrypted;
+      legacyMailSettingsRemoved = true;
+    }
     if (snapshot.passwordResetTokens) {
       for (const [tokenHash, record] of Object.entries(snapshot.passwordResetTokens)) {
         if (record?.expiresAt > Date.now() && Number.isSafeInteger(record.userId)) resetTokens.set(tokenHash, record);
@@ -501,7 +558,7 @@ async function initPostgres() {
   state.members.forEach(member => {
     if (member.dateOfBirth) member.dateOfBirth = String(member.dateOfBirth).slice(0, 10);
   });
-  if (state.users.length !== userCount || scheduleTimezoneUpdated || electionIdNormalized) await persistState();
+  if (state.users.length !== userCount || scheduleTimezoneUpdated || electionIdNormalized || legacyMailSettingsRemoved) await persistState();
 }
 
 async function persistState({ throwOnError = false } = {}) {
@@ -939,8 +996,8 @@ app.post('/api/auth/password-reset/request', passwordResetRequestLimiter, async 
   if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email) || email.length > 254) {
     return res.status(400).json({ error: 'Enter a valid administrator email address.' });
   }
-  if (!state.settings.smtpEmail || !state.settings.smtpAppPasswordEncrypted) {
-    return res.status(503).json({ error: 'Password recovery email is not configured. Contact the system administrator.' });
+  if (!state.settings.gmailRelayEmail || !state.settings.gmailRelaySecretEncrypted || !state.settings.gmailRelayUrl) {
+    return res.status(503).json({ error: 'Password recovery email is not connected. Contact the system administrator.' });
   }
 
   const user = state.users.find(u => ['admin', 'superadmin'].includes(u.role) && String(u.email || '').toLowerCase() === email);
@@ -965,16 +1022,7 @@ app.post('/api/auth/password-reset/request', passwordResetRequestLimiter, async 
       const baseUrl = process.env.PUBLIC_APP_URL || process.env.CLIENT_ORIGIN || 'https://lof-a-election.vercel.app';
       const resetUrl = new URL('/reset-password', baseUrl.split(',')[0].trim());
       resetUrl.searchParams.set('token', token);
-      const transport = createGmailTransport(
-        state.settings.smtpEmail,
-        decryptSmtpPassword(state.settings.smtpAppPasswordEncrypted)
-      );
-      await transport.sendMail({
-        from: { name: 'Lofa Students Association Elections', address: state.settings.smtpEmail },
-        to: user.email,
-        subject: 'Reset your administrator password',
-        text: `A password reset was requested for your administrator account. Use this link within 30 minutes:\n\n${resetUrl.href}\n\nIf you did not request this, you can ignore this email.`,
-      });
+      await sendPasswordResetEmail(user.email, resetUrl.href);
     } catch (error) {
       resetTokens.clear();
       for (const [storedHash, record] of previousResetTokens) resetTokens.set(storedHash, record);
@@ -1666,58 +1714,58 @@ app.put('/api/settings', auth(['admin', 'superadmin']), async (req, res) => {
   }
   res.json({ developmentMode: state.settings.developmentMode });
 });
-app.get('/api/settings/smtp', auth(['admin', 'superadmin']), (_req, res) => {
+app.get('/api/settings/gmail', auth(['admin', 'superadmin']), (_req, res) => {
   res.json({
-    configured: Boolean(state.settings.smtpEmail && state.settings.smtpAppPasswordEncrypted),
-    email: state.settings.smtpEmail || '',
+    configured: Boolean(state.settings.gmailRelayEmail && state.settings.gmailRelaySecretEncrypted && state.settings.gmailRelayUrl),
+    email: state.settings.gmailRelayEmail || '',
+    relayUrl: state.settings.gmailRelayUrl || '',
   });
 });
-app.put('/api/settings/smtp', auth(['admin', 'superadmin']), async (req, res) => {
-  const email = String(req.body.email || '').trim().toLowerCase();
-  const appPassword = String(req.body.appPassword || '').replace(/\s/g, '');
-  if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email) || email.length > 254) {
-    return res.status(400).json({ error: 'Enter a valid Gmail address.' });
+app.put('/api/settings/gmail', auth(['admin', 'superadmin']), async (req, res) => {
+  if (!settingsEncryptionKey) {
+    return res.status(503).json({ error: 'Secure Gmail relay secret storage is unavailable. Configure SETTINGS_ENCRYPTION_KEY or a non-default JWT_SECRET.' });
   }
-  if (!/^[A-Za-z0-9]{16}$/.test(appPassword)) {
-    return res.status(400).json({ error: 'Enter the 16-character Google App Password. Spaces are optional.' });
+  const relayUrl = parseGmailRelayUrl(req.body.relayUrl);
+  if (!relayUrl) {
+    return res.status(400).json({ error: 'Enter the HTTPS Web App URL from a Google Apps Script deployment.' });
+  }
+  const sharedSecret = String(req.body.sharedSecret || '');
+  if (!/^[A-Za-z0-9_-]{32,128}$/.test(sharedSecret)) {
+    return res.status(400).json({ error: 'Enter the relay secret configured in Google Apps Script (32-128 letters, numbers, underscores, or hyphens).' });
   }
 
-  let encryptedAppPassword;
+  let relay;
   try {
-    encryptedAppPassword = encryptSmtpPassword(appPassword);
-    const transport = createGmailTransport(email, appPassword);
-    try {
-      await transport.verify();
-    } finally {
-      transport.close?.();
-    }
+    relay = await callGmailRelay(relayUrl.href, sharedSecret, { action: 'verify' });
   } catch (error) {
-    if (!settingsEncryptionKey) {
-      return res.status(503).json({ error: 'Secure email storage is unavailable. Configure SETTINGS_ENCRYPTION_KEY or a non-default JWT_SECRET.' });
-    }
-    console.error('Could not verify Gmail SMTP settings:', {
-      code: error.code || error.name,
-      responseCode: error.responseCode || null,
-      command: error.command || null,
-    });
-    if (error.code === 'EAUTH' || error.responseCode === 535) {
-      return res.status(400).json({ error: 'Gmail rejected the credentials. Confirm the Gmail address and use a fresh 16-character App Password for that same account with 2-Step Verification enabled.' });
-    }
-    return res.status(503).json({ error: 'The server could not connect to Gmail SMTP. The hosting provider may block outbound SMTP; check server logs or use an email provider API.' });
+    console.error('Could not verify Google Apps Script mail relay:', error.code || error.name);
+    return res.status(503).json({ error: 'Could not verify the Google Apps Script relay. Check its deployment URL, access setting, and shared secret.' });
+  }
+  if (!isValidEmail(relay.email)) {
+    return res.status(503).json({ error: 'The relay did not return a valid sender email. Set GMAIL_SENDER_EMAIL in its script properties.' });
   }
 
   const previousSettings = state.settings;
   const previousAuditLength = state.audit.length;
-  state.settings = { ...state.settings, smtpEmail: email, smtpAppPasswordEncrypted: encryptedAppPassword };
-  audit('Password reset email settings updated', req.user.name, 'security');
+  state.settings = {
+    ...state.settings,
+    gmailRelayUrl: relayUrl.href,
+    gmailRelayEmail: relay.email.toLowerCase(),
+    gmailRelaySecretEncrypted: encryptSettingsSecret(sharedSecret),
+  };
+  audit('Password reset Gmail relay connected', req.user.name, 'security');
   try {
     await persistState({ throwOnError: true });
   } catch {
     state.settings = previousSettings;
     state.audit.length = previousAuditLength;
-    return res.status(500).json({ error: 'Could not save email settings. Please try again.' });
+    return res.status(500).json({ error: 'Could not save Gmail relay settings. Please try again.' });
   }
-  res.json({ configured: true, email });
+  res.json({
+    configured: true,
+    email: state.settings.gmailRelayEmail,
+    relayUrl: state.settings.gmailRelayUrl,
+  });
 });
 const reportDefinitions = {
   'member-registration': { title: 'Member registration', columns: ['Member ID', 'Name', 'Membership ID', 'Email', 'County', 'Status', 'Registration date'], rows: () => state.members.map(member => [member.id, member.name, member.membershipId, member.email, member.county, member.status, member.registrationDate]) },

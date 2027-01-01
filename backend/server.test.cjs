@@ -102,26 +102,47 @@ test('health and public candidates endpoints work', async t => {
   const defaultSettings = await request('/api/settings', { token: loginBody.token });
   assert.equal(defaultSettings.status, 200);
   assert.deepEqual(await defaultSettings.json(), { developmentMode: false });
-  assert.equal((await request('/api/settings/smtp')).status, 401);
-  const initialSmtpSettings = await request('/api/settings/smtp', { token: loginBody.token });
-  assert.deepEqual(await initialSmtpSettings.json(), { configured: false, email: '' });
+  assert.equal((await request('/api/settings/gmail')).status, 401);
+  const initialGmailSettings = await request('/api/settings/gmail', { token: loginBody.token });
+  assert.deepEqual(await initialGmailSettings.json(), {
+    configured: false,
+    email: '',
+    relayUrl: '',
+  });
+  assert.equal((await request('/api/settings/gmail', { method: 'PUT', body: {} })).status, 401);
+  assert.equal((await request('/api/settings/gmail', {
+    method: 'PUT',
+    token: loginBody.token,
+    body: { relayUrl: 'https://example.com/macros/s/test/exec', sharedSecret: 'a'.repeat(32) },
+  })).status, 400);
+  assert.equal((await request('/api/settings/gmail', {
+    method: 'PUT',
+    token: loginBody.token,
+    body: { relayUrl: 'https://script.google.com/macros/s/test-deployment/exec', sharedSecret: 'short' },
+  })).status, 400);
   assert.equal((await request('/api/auth/password-reset/request', {
     method: 'POST',
     body: { email: 'admin@lofa.org' },
   })).status, 503);
-  assert.equal((await request('/api/settings/smtp', {
+  const savedGmailSettings = await request('/api/settings/gmail', {
     method: 'PUT',
     token: loginBody.token,
-    body: { email: 'admin@example.com', appPassword: 'short' },
-  })).status, 400);
-  const savedSmtpSettings = await request('/api/settings/smtp', {
-    method: 'PUT',
-    token: loginBody.token,
-    body: { email: 'admin@gmail.com', appPassword: 'abcd efgh ijkl mnop' },
+    body: {
+      relayUrl: 'https://script.google.com/macros/s/test-deployment/exec',
+      sharedSecret: 'a'.repeat(32),
+    },
   });
-  assert.equal(savedSmtpSettings.status, 200);
-  assert.deepEqual(await savedSmtpSettings.json(), { configured: true, email: 'admin@gmail.com' });
-  assert.deepEqual(await request('/api/settings', { token: loginBody.token }).then(response => response.json()), { developmentMode: false });
+  assert.equal(savedGmailSettings.status, 200);
+  assert.deepEqual(await savedGmailSettings.json(), {
+    configured: true,
+    email: 'admin@gmail.com',
+    relayUrl: 'https://script.google.com/macros/s/test-deployment/exec',
+  });
+  assert.deepEqual(await request('/api/settings/gmail', { token: loginBody.token }).then(response => response.json()), {
+    configured: true,
+    email: 'admin@gmail.com',
+    relayUrl: 'https://script.google.com/macros/s/test-deployment/exec',
+  });
   const knownAccountResetRequest = await request('/api/auth/password-reset/request', {
     method: 'POST',
     body: { email: 'admin@lofa.org' },
@@ -135,6 +156,7 @@ test('health and public candidates endpoints work', async t => {
   });
   assert.equal(unknownAccountResetRequest.status, 200);
   assert.deepEqual(await unknownAccountResetRequest.json(), genericResetResponse);
+  assert.deepEqual(await request('/api/settings', { token: loginBody.token }).then(response => response.json()), { developmentMode: false });
   assert.equal((await request('/api/auth/password-reset', {
     method: 'POST',
     body: { token: 'invalid-token', password: 'NewPassword123' },
