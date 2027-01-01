@@ -179,7 +179,7 @@ function api(path, options = {}) {
 }
 
 function Logo() {
-  return <div className="brand"><div className="crest">LSA</div><div><strong>LOFA STUDENTS ASSOCIATION</strong><span>ONLINE ELECTION MANAGEMENT SYSTEM</span></div></div>;
+  return <div className="brand"><div className="crest flag-crest"><img src="/lofa-flag.png" alt="Lofa Students Association flag"/></div><div><strong>LOFA STUDENTS ASSOCIATION</strong><span>ONLINE ELECTION MANAGEMENT SYSTEM</span></div></div>;
 }
 
 function Login() {
