@@ -1643,7 +1643,7 @@ export default function App() {
   };
   return <div className="app-shell">
     {mobile&&<button className="mobile-overlay" onClick={()=>setMobile(false)} />}
-    <aside className={mobile?'sidebar open':'sidebar'}><div className="sidebar-brand"><div className="crest">LSA</div><div><strong>LOFA STUDENTS</strong><span>ASSOCIATION</span></div><button className="mobile-close" onClick={()=>setMobile(false)}><X/></button></div>
+    <aside className={mobile?'sidebar open':'sidebar'}><div className="sidebar-brand"><div className="crest flag-crest"><img src="/lofa-flag.png" alt="Lofa Students Association flag"/></div><div><strong>LOFA STUDENTS</strong><span>ASSOCIATION</span></div><button className="mobile-close" onClick={()=>setMobile(false)}><X/></button></div>
       <nav>{menu.filter(([label])=>label!=='Contact Messages'||['admin','superadmin'].includes(user.role)).map(([label,Icon])=>{const active=page===label;return <button key={label} className={active?'active':''} onClick={()=>{setPage(label);setMobile(false)}}><Icon/><span>{label}</span>{label==='Contact Messages'&&unreadContactCount>0&&<b className="sidebar-count">{unreadContactCount}</b>}</button>})}</nav>
       <button className="logout" onClick={logout}><LogOut/><span>Logout</span></button>
     </aside>
