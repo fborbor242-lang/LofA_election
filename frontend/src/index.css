@@ -132,6 +132,11 @@
 @media(max-width:700px){.schedule-record td[data-label="Actions"]{display:block}.schedule-record td[data-label="Actions"]::before{display:block;margin-bottom:8px}}
 .schedule-card-header{grid-template-columns:minmax(0,1fr) 30px}
 .schedule-card-header p{margin:4px 0 0;font-size:11px;color:#60718d}
+.schedule-expand-icon{font-size:17px}
+.schedule-expand-icon::before{content:none}
+.schedule-expand-icon:focus-visible{outline:2px solid var(--blue);outline-offset:3px}
+.schedule-card>div[hidden]{display:none}
+.schedule-card .status-result,.schedule-card .alert{margin:10px 0}
 .schedule-actions{flex-wrap:wrap}
 .row-actions button.schedule-cancel-button{background:#f59e0b;border-color:#d97706;color:white}
 .row-actions button.schedule-cancel-button:hover{background:#d97706}
