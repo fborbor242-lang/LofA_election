@@ -757,12 +757,25 @@ test('health and public candidates endpoints work', async t => {
       electionId: scopedElection.id,
       openDate: offsetDate(1),
       openTime: '08:00',
+      closeDate: '',
+      closeTime: '17:00',
+      timezone: 'Africa/Kigali',
+    },
+  });
+  assert.equal(incompleteRegistration.status, 400);
+  const dateOnlyRegistration = await request('/api/election-schedules/registration', {
+    method: 'PUT',
+    token: loginBody.token,
+    body: {
+      electionId: scopedElection.id,
+      openDate: offsetDate(1),
+      openTime: '',
       closeDate: offsetDate(2),
       closeTime: '',
       timezone: 'Africa/Kigali',
     },
   });
-  assert.equal(incompleteRegistration.status, 400);
+  assert.equal(dateOnlyRegistration.status, 200);
   const scopedSchedule = await request('/api/election-schedules/registration', {
     method: 'PUT',
     token: loginBody.token,
@@ -789,11 +802,21 @@ test('health and public candidates endpoints work', async t => {
     token: loginBody.token,
     body: {
       electionId: scopedElection.id,
-      preparation: { openDate: offsetDate(7), openTime: '08:00', closeDate: offsetDate(8), closeTime: '', timezone: 'Africa/Kigali' },
+      preparation: { openDate: offsetDate(7), openTime: '08:00', closeDate: '', closeTime: '17:00', timezone: 'Africa/Kigali' },
       voting: { openDate: offsetDate(9), openTime: '08:00', closeDate: offsetDate(10), closeTime: '17:00', timezone: 'Africa/Kigali' },
     },
   });
   assert.equal(incompletePreparationVoting.status, 400);
+  const dateOnlyPreparationVoting = await request('/api/election-schedules/preparation-voting', {
+    method: 'PUT',
+    token: loginBody.token,
+    body: {
+      electionId: scopedElection.id,
+      preparation: { openDate: offsetDate(7), openTime: '08:00', closeDate: offsetDate(8), closeTime: '', timezone: 'Africa/Kigali' },
+      voting: { openDate: offsetDate(9), openTime: '', closeDate: offsetDate(10), closeTime: '17:00', timezone: 'Africa/Kigali' },
+    },
+  });
+  assert.equal(dateOnlyPreparationVoting.status, 200);
   const preparationVoting = await request('/api/election-schedules/preparation-voting', {
     method: 'PUT',
     token: loginBody.token,

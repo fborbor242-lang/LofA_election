@@ -529,12 +529,12 @@ function Elections() {
     const feedbackKey=scheduleGroup(stage)==='preparationVoting'?'preparationVoting':stage;
     setScheduleFeedback(current=>({...current,[feedbackKey]:null}));
   };
-  const isCompleteSchedule=schedule=>Boolean(schedule?.openDate&&schedule?.openTime&&schedule?.closeDate&&schedule?.closeTime);
+  const hasScheduleDates=schedule=>Boolean(schedule?.openDate&&schedule?.closeDate);
   const saveSchedule=async stage=>{
     const electionId=selectedElectionId(stage);
     if(!electionId)return;
-    if(!isCompleteSchedule(scheduleForms[stage])){
-      setScheduleFeedback(current=>({...current,[stage]:{error:'Enter opening and closing dates and times before saving.'}}));
+    if(!hasScheduleDates(scheduleForms[stage])){
+      setScheduleFeedback(current=>({...current,[stage]:{error:'Enter opening and closing dates before saving.'}}));
       return;
     }
     setScheduleSaving(current=>({...current,[stage]:true}));
@@ -559,8 +559,8 @@ function Elections() {
   const savePreparationVoting=async()=>{
     const electionId=selectedElectionId('preparation');
     if(!electionId)return;
-    if(!isCompleteSchedule(scheduleForms.preparation)||!isCompleteSchedule(scheduleForms.voting)){
-      setScheduleFeedback(current=>({...current,preparationVoting:{error:'Enter opening and closing dates and times for both periods before saving.'}}));
+    if(!hasScheduleDates(scheduleForms.preparation)||!hasScheduleDates(scheduleForms.voting)){
+      setScheduleFeedback(current=>({...current,preparationVoting:{error:'Enter opening and closing dates for both periods before saving.'}}));
       return;
     }
     setScheduleSaving(current=>({...current,preparationVoting:true}));
@@ -718,7 +718,9 @@ function Elections() {
       alert(error.message);
     }
   };
-  const hasSavedSchedule=stage=>isCompleteSchedule(scheduleForms[stage]);
+  const hasSavedSchedule=stage=>Boolean(
+    hasScheduleDates(scheduleForms[stage])&&scheduleForms[stage]?.openTime&&scheduleForms[stage]?.closeTime,
+  );
   const scheduleCard=(stage,title)=>{
     const current=scheduleForms[stage]||{};
     const feedback=scheduleFeedback[stage];
