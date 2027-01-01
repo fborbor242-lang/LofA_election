@@ -141,7 +141,7 @@ const menu = [
   ['Contact Messages', Mail], ['Reports', FileText], ['Audit Logs', ShieldCheck], ['Settings', Settings],
 ];
 
-function api(path, options = {}) {
+function api(path, options = {}, { retryNetworkErrors = true } = {}) {
   const token = localStorage.getItem('lofa-token') || sessionStorage.getItem('lofa-token');
   const request = async attempt => {
     const controller = new AbortController();
@@ -173,7 +173,7 @@ function api(path, options = {}) {
       if (!(error instanceof TypeError) && error?.name !== 'AbortError') {
         throw error;
       }
-      if (attempt < 2 && (error.name === 'AbortError' || error instanceof TypeError)) {
+      if (retryNetworkErrors && attempt < 2 && (error.name === 'AbortError' || error instanceof TypeError)) {
         await new Promise(resolve => setTimeout(resolve, 1500));
         return request(attempt + 1);
       }
@@ -219,7 +219,7 @@ function Login() {
       const result = await api('/api/auth/password-reset/request', {
         method: 'POST',
         body: JSON.stringify({ email }),
-      });
+      }, { retryNetworkErrors: false });
       setResetMessage(result.message);
     } catch (err) {
       setResetError(err.message);
@@ -268,7 +268,7 @@ function PasswordReset() {
     }
     setSubmitting(true);
     try {
-      await api('/api/auth/password-reset',{method:'POST',body:JSON.stringify({token,password})});
+      await api('/api/auth/password-reset',{method:'POST',body:JSON.stringify({token,password})},{retryNetworkErrors:false});
       setComplete(true);
     } catch(err) {
       setError(err.message);
@@ -1113,7 +1113,7 @@ function GenericPage({ name }) {
       const updated=await api('/api/settings/smtp',{
         method:'PUT',
         body:JSON.stringify({email:smtpSettings.email,appPassword:smtpAppPassword}),
-      });
+      },{retryNetworkErrors:false});
       setSmtpSettings(updated);
       setSmtpAppPassword('');
       setSmtpSuccess('Gmail settings verified and saved. Password reset emails are ready.');
