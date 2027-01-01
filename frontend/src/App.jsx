@@ -193,7 +193,9 @@ function Login() {
   const [showPassword, setShowPassword] = useState(false);
   const [otpMode, setOtpMode] = useState(false);
   const [otpChallengeId, setOtpChallengeId] = useState('');
-  const [otpCode, setOtpCode] = useState('');
+  const [otpDigits, setOtpDigits] = useState(Array(8).fill(''));
+  const otpCode = otpDigits.join('');
+  const otpInputRefs = useRef([]);
   const [loginSubmitting, setLoginSubmitting] = useState(false);
   const [otpSubmitting, setOtpSubmitting] = useState(false);
   const [resetMode, setResetMode] = useState(false);
@@ -211,6 +213,43 @@ function Login() {
     sessionStorage.setItem('lofa-user', JSON.stringify(data.user));
     window.location.assign('/admin');
   };
+  const updateOtpDigits = (index, value) => {
+    const digits = value.replace(/\D/g, '');
+    if (!digits) {
+      const next = [...otpDigits];
+      next[index] = '';
+      setOtpDigits(next);
+      return;
+    }
+    const start = digits.length >= 8 ? 0 : index;
+    const next = [...otpDigits];
+    digits.slice(0, 8 - start).split('').forEach((digit, offset) => {
+      next[start + offset] = digit;
+    });
+    setOtpDigits(next);
+    const nextIndex = Math.min(start + digits.length, 7);
+    otpInputRefs.current[nextIndex]?.focus();
+  };
+  const handleOtpKeyDown = (index, event) => {
+    if (event.key === 'ArrowLeft' && index > 0) {
+      event.preventDefault();
+      otpInputRefs.current[index - 1]?.focus();
+    } else if (event.key === 'ArrowRight' && index < 7) {
+      event.preventDefault();
+      otpInputRefs.current[index + 1]?.focus();
+    } else if (event.key === 'Backspace' && !otpDigits[index] && index > 0) {
+      const next = [...otpDigits];
+      next[index - 1] = '';
+      setOtpDigits(next);
+      otpInputRefs.current[index - 1]?.focus();
+    }
+  };
+  const handleOtpPaste = (index, event) => {
+    const digits = event.clipboardData.getData('text').replace(/\D/g, '');
+    if (!digits) return;
+    event.preventDefault();
+    updateOtpDigits(index, digits);
+  };
   const submit = async e => {
     e.preventDefault();
     setLoginSubmitting(true);
@@ -219,7 +258,7 @@ function Login() {
       const data = await api('/api/auth/login', { method: 'POST', body: JSON.stringify({ email, password }) });
       if (data.requiresOtp) {
         setOtpChallengeId(data.challengeId);
-        setOtpCode('');
+        setOtpDigits(Array(8).fill(''));
         setPassword('');
         setOtpMode(true);
         return;
@@ -276,9 +315,27 @@ function Login() {
     </>:otpMode?<>
       <p className="login-help">Enter the 8-digit code sent to {email}. It expires in 5 minutes. To get a new code, go back and sign in again.</p>
       {error&&<div className="alert error" role="alert">{error}</div>}
-      <label>8-digit verification code<input type="password" inputMode="numeric" autoComplete="one-time-code" pattern="[0-9]{8}" maxLength={8} value={otpCode} onChange={event=>setOtpCode(event.target.value.replace(/\D/g,'').slice(0,8))} required /></label>
+      <fieldset className="otp-code-fieldset">
+        <legend>8-digit verification code</legend>
+        <div className="otp-code-boxes">
+          {otpDigits.map((digit, index) => <input
+            key={index}
+            ref={element => { otpInputRefs.current[index] = element; }}
+            type="password"
+            inputMode="numeric"
+            autoComplete={index === 0 ? 'one-time-code' : 'off'}
+            maxLength={index === 0 ? 8 : 1}
+            aria-label={`Verification code digit ${index + 1} of 8`}
+            value={digit}
+            onChange={event => updateOtpDigits(index, event.target.value)}
+            onKeyDown={event => handleOtpKeyDown(index, event)}
+            onPaste={event => handleOtpPaste(index, event)}
+            required={index === 0}
+          />)}
+        </div>
+      </fieldset>
       <button className="primary full" type="submit" disabled={otpSubmitting||otpCode.length!==8}>{otpSubmitting?'Verifying...':'Verify & Sign In'}</button>
-      <button className="login-reset-link" type="button" onClick={()=>{setOtpMode(false);setOtpChallengeId('');setOtpCode('');setError('');}}>Back to Sign In</button>
+      <button className="login-reset-link" type="button" onClick={()=>{setOtpMode(false);setOtpChallengeId('');setOtpDigits(Array(8).fill(''));setError('');}}>Back to Sign In</button>
     </>:<>
       {error&&<div className="alert error" role="alert">{error}</div>}
       <label>Administrator email<input type="email" autoComplete="username" value={email} onChange={e=>setEmail(e.target.value)} required /></label>

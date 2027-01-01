@@ -172,6 +172,11 @@
 .login-reset-link{display:block;width:100%;margin-top:12px;padding:8px;border:0;background:transparent;color:var(--blue);font-size:12px;font-weight:600;text-align:center}
 .login-reset-link:hover,.login-reset-link:focus-visible{text-decoration:underline}
 .login-help{margin:0 0 12px;color:#718096;font-size:12px;line-height:1.5}
+.login-card .otp-code-fieldset{min-width:0;margin:12px 0;padding:0;border:0}
+.otp-code-fieldset legend{margin-bottom:6px;font-size:12px;font-weight:600}
+.otp-code-boxes{display:grid;grid-template-columns:repeat(8,minmax(0,1fr));gap:7px}
+.login-card .otp-code-boxes input{width:100%;min-width:0;height:46px;padding:0;text-align:center;font-size:18px}
+.login-card .otp-code-boxes input:focus{border-color:var(--blue);outline:2px solid rgba(7,87,232,.16);outline-offset:1px}
 .password-reset-form{display:grid;gap:12px}
 .settings-email-card{margin-top:16px;padding:16px;border:1px solid #e5edf8;border-radius:8px;background:white}
 .settings-email-heading{display:flex;align-items:flex-start;justify-content:space-between;gap:12px;margin-bottom:14px}
