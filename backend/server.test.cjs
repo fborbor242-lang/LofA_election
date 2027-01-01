@@ -750,6 +750,19 @@ test('health and public candidates endpoints work', async t => {
   assert.equal(scopedElectionResponse.status, 201);
   const scopedElection = await scopedElectionResponse.json();
   assert.equal(scopedElection.startDate, '');
+  const incompleteRegistration = await request('/api/election-schedules/registration', {
+    method: 'PUT',
+    token: loginBody.token,
+    body: {
+      electionId: scopedElection.id,
+      openDate: offsetDate(1),
+      openTime: '08:00',
+      closeDate: offsetDate(2),
+      closeTime: '',
+      timezone: 'Africa/Kigali',
+    },
+  });
+  assert.equal(incompleteRegistration.status, 400);
   const scopedSchedule = await request('/api/election-schedules/registration', {
     method: 'PUT',
     token: loginBody.token,
@@ -771,6 +784,16 @@ test('health and public candidates endpoints work', async t => {
     closeTime: '17:00',
     timezone: 'Africa/Kigali',
   })).status, 200);
+  const incompletePreparationVoting = await request('/api/election-schedules/preparation-voting', {
+    method: 'PUT',
+    token: loginBody.token,
+    body: {
+      electionId: scopedElection.id,
+      preparation: { openDate: offsetDate(7), openTime: '08:00', closeDate: offsetDate(8), closeTime: '', timezone: 'Africa/Kigali' },
+      voting: { openDate: offsetDate(9), openTime: '08:00', closeDate: offsetDate(10), closeTime: '17:00', timezone: 'Africa/Kigali' },
+    },
+  });
+  assert.equal(incompletePreparationVoting.status, 400);
   const preparationVoting = await request('/api/election-schedules/preparation-voting', {
     method: 'PUT',
     token: loginBody.token,

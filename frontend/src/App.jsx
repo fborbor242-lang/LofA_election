@@ -529,9 +529,14 @@ function Elections() {
     const feedbackKey=scheduleGroup(stage)==='preparationVoting'?'preparationVoting':stage;
     setScheduleFeedback(current=>({...current,[feedbackKey]:null}));
   };
+  const isCompleteSchedule=schedule=>Boolean(schedule?.openDate&&schedule?.openTime&&schedule?.closeDate&&schedule?.closeTime);
   const saveSchedule=async stage=>{
     const electionId=selectedElectionId(stage);
     if(!electionId)return;
+    if(!isCompleteSchedule(scheduleForms[stage])){
+      setScheduleFeedback(current=>({...current,[stage]:{error:'Enter opening and closing dates and times before saving.'}}));
+      return;
+    }
     setScheduleSaving(current=>({...current,[stage]:true}));
     setScheduleFeedback(current=>({...current,[stage]:null}));
     try {
@@ -554,6 +559,10 @@ function Elections() {
   const savePreparationVoting=async()=>{
     const electionId=selectedElectionId('preparation');
     if(!electionId)return;
+    if(!isCompleteSchedule(scheduleForms.preparation)||!isCompleteSchedule(scheduleForms.voting)){
+      setScheduleFeedback(current=>({...current,preparationVoting:{error:'Enter opening and closing dates and times for both periods before saving.'}}));
+      return;
+    }
     setScheduleSaving(current=>({...current,preparationVoting:true}));
     setScheduleFeedback(current=>({...current,preparationVoting:null}));
     try {
@@ -709,7 +718,7 @@ function Elections() {
       alert(error.message);
     }
   };
-  const hasSavedSchedule=stage=>Boolean(scheduleForms[stage]?.openDate&&scheduleForms[stage]?.closeDate);
+  const hasSavedSchedule=stage=>isCompleteSchedule(scheduleForms[stage]);
   const scheduleCard=(stage,title)=>{
     const current=scheduleForms[stage]||{};
     const feedback=scheduleFeedback[stage];

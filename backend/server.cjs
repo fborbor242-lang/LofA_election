@@ -133,6 +133,9 @@ const scheduleBounds = schedule => {
   if (start === null || end === null || start > end) return null;
   return { start, end };
 };
+const hasCompleteSchedule = schedule => Boolean(
+  schedule?.openDate && schedule?.openTime && schedule?.closeDate && schedule?.closeTime,
+);
 const scheduleStatus = schedule => {
   if (schedule?.status === 'Cancelled') return 'Cancelled';
   const bounds = scheduleBounds(schedule);
@@ -1319,7 +1322,7 @@ app.put('/api/election-schedules/preparation-voting', auth(['admin', 'superadmin
   if (election.certified || election.published) return res.status(409).json({ error: 'A completed election cannot be rescheduled.' });
   const preparation = req.body.preparation;
   const voting = req.body.voting;
-  if (!scheduleBounds(preparation) || !scheduleBounds(voting)) {
+  if (!hasCompleteSchedule(preparation) || !hasCompleteSchedule(voting) || !scheduleBounds(preparation) || !scheduleBounds(voting)) {
     return res.status(400).json({ error: 'Provide valid preparation and voting start and closing dates and times.' });
   }
   if (preparation.timezone !== DEFAULT_SCHEDULE_TIMEZONE || voting.timezone !== DEFAULT_SCHEDULE_TIMEZONE) {
@@ -1378,7 +1381,7 @@ app.put('/api/election-schedules/:stage', auth(['admin', 'superadmin']), (req, r
   if (req.body.timezone && req.body.timezone !== DEFAULT_SCHEDULE_TIMEZONE) {
     return res.status(400).json({ error: `Election schedules must use ${DEFAULT_SCHEDULE_TIMEZONE}.` });
   }
-  if (!scheduleBounds(req.body)) {
+  if (!hasCompleteSchedule(req.body) || !scheduleBounds(req.body)) {
     return res.status(400).json({ error: 'Set valid opening and closing dates, times, and timezone before scheduling this stage.' });
   }
   const electionSchedules = schedulesForElection(electionId);
