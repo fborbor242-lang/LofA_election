@@ -1053,6 +1053,7 @@ function GenericPage({ name }) {
   const [settingsSaving,setSettingsSaving]=useState(false);
   const [account,setAccount]=useState({email:''});
   const [accountPassword,setAccountPassword]=useState('');
+  const [accountPasswordVisible,setAccountPasswordVisible]=useState(false);
   const [accountLoading,setAccountLoading]=useState(true);
   const [accountSaving,setAccountSaving]=useState(false);
   const [accountError,setAccountError]=useState('');
@@ -1211,7 +1212,7 @@ function GenericPage({ name }) {
       {accountSuccess&&<div className="status-result" role="status">{accountSuccess}</div>}
       <form className="settings-grid settings-email-form" onSubmit={saveAccountEmail}>
         <label>Administrator login email<input type="email" autoComplete="email" value={account.email} onChange={event=>setAccount({email:event.target.value})} required disabled={accountLoading||accountSaving}/></label>
-        <label>Current password<input type="password" autoComplete="current-password" value={accountPassword} onChange={event=>setAccountPassword(event.target.value)} required disabled={accountLoading||accountSaving}/></label>
+        <label>Current password<div className="login-password-field"><input type={accountPasswordVisible?'text':'password'} autoComplete="current-password" value={accountPassword} onChange={event=>setAccountPassword(event.target.value)} required disabled={accountLoading||accountSaving}/><button type="button" className="login-password-toggle" aria-label={accountPasswordVisible?'Hide password':'Show password'} aria-pressed={accountPasswordVisible} onClick={()=>setAccountPasswordVisible(visible=>!visible)}>{accountPasswordVisible?<EyeOff/>:<Eye/>}</button></div></label>
         <button className="primary" type="submit" disabled={accountLoading||accountSaving}>{accountLoading?'Loading account...':accountSaving?'Saving...':'Save Account Email'}</button>
       </form>
     </section>
