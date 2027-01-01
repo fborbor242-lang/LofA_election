@@ -618,6 +618,8 @@ function Elections() {
       setScheduleFeedback(current=>({...current,[group==='preparationVoting'?group:stage]:{message:'Edit the schedule above, then save the new dates and times.'}}));
       requestAnimationFrame(()=>{
         const card=scheduleCardRefs.current[group==='preparationVoting'?'preparationVoting':stage];
+        const details=card?.querySelector('details');
+        if(details)details.open=true;
         card?.scrollIntoView({behavior:'smooth',block:'center'});
         card?.querySelector('input[type="date"]')?.focus({preventScroll:true});
       });
@@ -761,9 +763,12 @@ function Elections() {
     const locked=saved&&!scheduleEditing[stage];
     const group=scheduleGroup(stage);
     const electionId=selectedElectionId(stage);
-    return <section className="panel schedule-card" key={stage} ref={element=>{scheduleCardRefs.current[stage]=element;}}><PageHeader title={title} subtitle={`Election activity · ${safeText(current.timezone==='Africa/Kigali'?'Rwanda time (Africa/Kigali)':current.timezone||'Rwanda time (Africa/Kigali)')}`} />
-      {feedback&&<div className={feedback.error?'alert error':'status-result'} role={feedback.error?'alert':'status'}>{feedback.error||feedback.message}</div>}
-      <div className="form-grid schedule-grid"><label className="span-2">Select Election<select required value={electionId} onChange={event=>selectScheduleElection(group,event.target.value)}><option value="">Select an election</option>{rows.map(election=><option key={election.id} value={election.id}>{safeText(election.name)} · ID {election.id}</option>)}</select></label><label>Opening date<input required type="date" value={current.openDate||''} disabled={locked} onChange={e=>changeSchedule(stage,'openDate',e.target.value)}/></label><label>Opening time<input required type="time" value={current.openTime||''} disabled={locked} onChange={e=>changeSchedule(stage,'openTime',e.target.value)}/></label><label>Closing date<input required type="date" value={current.closeDate||''} disabled={locked} onChange={e=>changeSchedule(stage,'closeDate',e.target.value)}/></label><label>Closing time<input required type="time" value={current.closeTime||''} disabled={locked} onChange={e=>changeSchedule(stage,'closeTime',e.target.value)}/></label><div className="form-actions"><button type="button" className="primary" onClick={()=>saveSchedule(stage)} disabled={!electionId||scheduleSaving[stage]||locked}>{scheduleSaving[stage]?'Saving...':scheduleEditing[stage]?'Update Schedule':saved?'Schedule Saved':'Save Schedule'}</button></div></div>
+    return <section className="panel schedule-card" key={stage} ref={element=>{scheduleCardRefs.current[stage]=element;}}>
+      <details>
+        <summary><div className="schedule-card-header"><div><h3>{title}</h3><p>Election activity · {safeText(current.timezone==='Africa/Kigali'?'Rwanda time (Africa/Kigali)':current.timezone||'Rwanda time (Africa/Kigali)')}</p></div><span className="schedule-expand-icon" aria-hidden="true"/></div></summary>
+        {feedback&&<div className={feedback.error?'alert error':'status-result'} role={feedback.error?'alert':'status'}>{feedback.error||feedback.message}</div>}
+        <div className="form-grid schedule-grid"><label className="span-2">Select Election<select required value={electionId} onChange={event=>selectScheduleElection(group,event.target.value)}><option value="">Select an election</option>{rows.map(election=><option key={election.id} value={election.id}>{safeText(election.name)} · ID {election.id}</option>)}</select></label><label>Opening date<input required type="date" value={current.openDate||''} disabled={locked} onChange={e=>changeSchedule(stage,'openDate',e.target.value)}/></label><label>Opening time<input required type="time" value={current.openTime||''} disabled={locked} onChange={e=>changeSchedule(stage,'openTime',e.target.value)}/></label><label>Closing date<input required type="date" value={current.closeDate||''} disabled={locked} onChange={e=>changeSchedule(stage,'closeDate',e.target.value)}/></label><label>Closing time<input required type="time" value={current.closeTime||''} disabled={locked} onChange={e=>changeSchedule(stage,'closeTime',e.target.value)}/></label><div className="form-actions"><button type="button" className="primary" onClick={()=>saveSchedule(stage)} disabled={!electionId||scheduleSaving[stage]||locked}>{scheduleSaving[stage]?'Saving...':scheduleEditing[stage]?'Update Schedule':saved?'Schedule Saved':'Save Schedule'}</button></div></div>
+      </details>
     </section>;
   };
   const preparationVotingCard=()=>{
@@ -777,12 +782,15 @@ function Elections() {
       return <fieldset className="schedule-period" key={stage}><legend>{stageName} period</legend><div className="form-grid schedule-grid"><label>Opening date<input required type="date" value={current.openDate||''} disabled={locked} onChange={event=>changeSchedule(stage,'openDate',event.target.value)}/></label><label>Opening time<input required type="time" value={current.openTime||''} disabled={locked} onChange={event=>changeSchedule(stage,'openTime',event.target.value)}/></label><label>Closing date<input required type="date" value={current.closeDate||''} disabled={locked} onChange={event=>changeSchedule(stage,'closeDate',event.target.value)}/></label><label>Closing time<input required type="time" value={current.closeTime||''} disabled={locked} onChange={event=>changeSchedule(stage,'closeTime',event.target.value)}/></label></div></fieldset>;
     };
     const locked=hasSavedSchedule('preparation')&&!scheduleEditing.preparation&&hasSavedSchedule('voting')&&!scheduleEditing.voting;
-    return <section className="panel schedule-card" ref={element=>{scheduleCardRefs.current.preparationVoting=element;}}><PageHeader title="D. Election Preparation and Voting" subtitle="Set both periods for the same election; preparation must precede voting."/>
-      {feedback&&<div className={feedback.error?'alert error':'status-result'} role={feedback.error?'alert':'status'}>{feedback.error||feedback.message}</div>}
-      <div className="form-grid schedule-grid"><label className="span-2">Select Election<select required value={electionId} onChange={event=>selectScheduleElection('preparationVoting',event.target.value)}><option value="">Select an election</option>{rows.map(election=><option key={election.id} value={election.id}>{safeText(election.name)} · ID {election.id}</option>)}</select></label></div>
-      {periodFields('preparation')}
-      {periodFields('voting')}
-      <div className="form-actions"><button type="button" className="primary" onClick={savePreparationVoting} disabled={!electionId||scheduleSaving.preparationVoting||locked}>{scheduleSaving.preparationVoting?'Saving...':locked?'Schedule Saved':'Save Preparation and Voting'}</button></div>
+    return <section className="panel schedule-card" ref={element=>{scheduleCardRefs.current.preparationVoting=element;}}>
+      <details>
+        <summary><div className="schedule-card-header"><div><h3>D. Election Preparation and Voting</h3><p>Set both periods for the same election; preparation must precede voting.</p></div><span className="schedule-expand-icon" aria-hidden="true"/></div></summary>
+        {feedback&&<div className={feedback.error?'alert error':'status-result'} role={feedback.error?'alert':'status'}>{feedback.error||feedback.message}</div>}
+        <div className="form-grid schedule-grid"><label className="span-2">Select Election<select required value={electionId} onChange={event=>selectScheduleElection('preparationVoting',event.target.value)}><option value="">Select an election</option>{rows.map(election=><option key={election.id} value={election.id}>{safeText(election.name)} · ID {election.id}</option>)}</select></label></div>
+        {periodFields('preparation')}
+        {periodFields('voting')}
+        <div className="form-actions"><button type="button" className="primary" onClick={savePreparationVoting} disabled={!electionId||scheduleSaving.preparationVoting||locked}>{scheduleSaving.preparationVoting?'Saving...':locked?'Schedule Saved':'Save Preparation and Voting'}</button></div>
+      </details>
     </section>;
   };
   const scheduleActions=(stage,electionId,current)=>{
