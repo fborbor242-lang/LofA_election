@@ -12,7 +12,7 @@ function doPost(event) {
     return output({ ok: false, error: 'unauthorized' });
   }
 
-  const senderEmail = properties.getProperty('GMAIL_SENDER_EMAIL') || Session.getEffectiveUser().getEmail() || '';
+  const senderEmail = properties.getProperty('GMAIL_SENDER_EMAIL') || '';
   if (request.action === 'verify') return output({ ok: true, email: senderEmail });
   if (request.action !== 'send') return output({ ok: false, error: 'invalid_action' });
 
