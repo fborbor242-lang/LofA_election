@@ -250,8 +250,10 @@ function Dashboard({ setPage }) {
 
 function DataTable({ columns, rows, empty = 'No records found' }) {
   const safeRows = Array.isArray(rows) ? rows : [];
-  return <div className="table-wrap"><table><thead><tr>{columns.map(c => <th key={c}>{c}</th>)}</tr></thead><tbody>
-    {safeRows.length ? safeRows.map((row, i) => <tr key={row?.id || i}>{columns.map(c => <td key={c} data-label={c}>{row?.[c] ?? '—'}</td>)}</tr>) : <tr><td className="empty" colSpan={columns.length}>{empty}</td></tr>}
+  const columnKey=column=>typeof column==='string'?column:column.key;
+  const columnLabel=column=>typeof column==='string'?column:column.label;
+  return <div className="table-wrap"><table><thead><tr>{columns.map(column=><th key={columnKey(column)}>{columnLabel(column)}</th>)}</tr></thead><tbody>
+    {safeRows.length ? safeRows.map((row, i) => <tr key={row?.id || i}>{columns.map(column=><td key={columnKey(column)} data-label={columnLabel(column)}>{row?.[columnKey(column)] ?? '—'}</td>)}</tr>) : <tr><td className="empty" colSpan={columns.length}>{empty}</td></tr>}
   </tbody></table></div>;
 }
 
@@ -785,9 +787,9 @@ function Elections() {
   };
   const scheduleActions=(stage,electionId,current)=>{
     if(!current?.openDate||!current?.closeDate)return '—';
-    return <div className="row-actions schedule-actions"><button className="primary" onClick={()=>beginExtension(stage,electionId)}>Extend Time</button>{current.status!=='Cancelled'&&<button className="schedule-cancel-button" onClick={()=>scheduleAction(stage,'cancel',electionId)}>Cancel</button>}<button onClick={()=>scheduleAction(stage,'reschedule',electionId)}>Reschedule</button><button className="reject-button" onClick={()=>scheduleAction(stage,'delete',electionId)}>Delete</button></div>;
+    return <div className="row-actions schedule-actions"><button className="primary" onClick={()=>beginExtension(stage,electionId)}>Extend Time</button>{current.status!=='Cancelled'&&<button className="schedule-cancel-button" onClick={()=>scheduleAction(stage,'cancel',electionId)}>Cancel</button>}<button onClick={()=>scheduleAction(stage,'reschedule',electionId)}>Reschedule</button></div>;
   };
-  const scheduleRecord=(stage,title)=>{
+  const scheduleRecord=stage=>{
     const records=rows.flatMap(election=>{
       const current=schedules[String(election.id)]?.[stage];
       if(!current?.openDate||!current?.closeDate)return [];
@@ -795,13 +797,21 @@ function Elections() {
         electionName:safeText(election.name),
         electionId:election.id,
         status:<span className={`badge ${statusClass(current.status)}`}>{safeText(current.status||'Scheduled')}</span>,
-        opening:`${safeText(current.openDate)} ${safeText(current.openTime)}`,
-        closing:`${safeText(current.closeDate)} ${safeText(current.closeTime)}`,
-        timezone:safeText(current.timezone==='Africa/Kigali'?'Rwanda time (Africa/Kigali)':current.timezone),
+        opening:`${safeText(current.openDate)} ${safeText(current.openTime||'00:00')}`,
+        closing:`${safeText(current.closeDate)} ${safeText(current.closeTime||'23:59')}`,
+        timezone:safeText(current.timezone==='Africa/Kigali'||!current.timezone?'Rwanda time (Africa/Kigali)':current.timezone),
         actions:scheduleActions(stage,election.id,current),
       }];
     });
-    return <section className="panel schedule-record" key={`${stage}-record`}><PageHeader title={`${title} SCHEDULE TABLE`} subtitle="Official schedule records by Election ID"/><DataTable columns={['electionName','electionId','status','opening','closing','timezone','actions']} rows={records} empty="No schedules available."/></section>;
+    return <section className="panel schedule-record" key={`${stage}-record`}><DataTable columns={[
+      {key:'electionName',label:'Election Name'},
+      {key:'electionId',label:'Election ID'},
+      {key:'status',label:'Status'},
+      {key:'opening',label:'Opening'},
+      {key:'closing',label:'Closing'},
+      {key:'timezone',label:'Time Zone'},
+      {key:'actions',label:'Actions'},
+    ]} rows={records} empty="No schedules available."/></section>;
   };
   const preparationVotingRecord=()=>{
     const records=rows.flatMap(election=>{
@@ -836,9 +846,9 @@ function Elections() {
         actions:<div className="row-actions election-record-actions"><button onClick={()=>editElection(election)}>Edit</button><button onClick={()=>setTestFlag(election,!election.testOnly)}>{election.testOnly?'Remove test mark':'Mark as test'}</button><button className="reject-button" onClick={()=>electionAction(election,'delete')}>Delete</button></div>,
       }))} empty="No elections available."/></section>
     {scheduleCard('registration','B. Member Registration Scheduling Form')}
-    {scheduleRecord('registration','Member Registration')}
+    {scheduleRecord('registration')}
     {scheduleCard('candidate','C. Candidate Registration Scheduling Form')}
-    {scheduleRecord('candidate','Candidate Registration')}
+    {scheduleRecord('candidate')}
     {preparationVotingCard()}
     {preparationVotingRecord()}
     <section className="panel election-record-panel"><PageHeader title="E. Election Record Publish Table" subtitle="Completed elections, verified vote totals, and publication details"/>
