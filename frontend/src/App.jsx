@@ -700,6 +700,8 @@ function Elections() {
   const scheduleCardRefs=useRef({});
   const load=()=>api('/api/elections').then(data=>setRows(Array.isArray(data)?data:[])).catch(()=>setRows([]));
   const loadSchedules=()=>api('/api/election-schedules').then(data=>{if(data&&typeof data==='object')setSchedules(data);}).catch(error=>setScheduleLoadError(error.message));
+  const displayElectionNumber=electionId=>rows.findIndex(election=>String(election.id)===String(electionId))+1;
+  const electionOptionLabel=election=>`${safeText(election.name)} · No. ${displayElectionNumber(election.id)}`;
   useEffect(() => { load();loadSchedules(); }, []);
   useEffect(()=>{const timer=setInterval(()=>{load();loadSchedules();},30000);return()=>clearInterval(timer);},[]);
   useEffect(()=>{api('/api/settings').then(data=>setDevelopmentMode(data.developmentMode===true)).catch(()=>setDevelopmentMode(false));},[]);
@@ -964,7 +966,7 @@ function Elections() {
       <header className="schedule-card-header"><div><h3>{title}</h3><p>Election activity · {safeText(current.timezone==='Africa/Kigali'?'Rwanda time (Africa/Kigali)':current.timezone||'Rwanda time (Africa/Kigali)')}</p></div><button type="button" className="schedule-expand-icon" aria-label={`${expanded?'Collapse':'Expand'} ${title}`} aria-expanded={expanded} aria-controls={contentId} onClick={()=>toggleScheduleForm(group)}>{expanded?<Minus aria-hidden="true"/>:<Plus aria-hidden="true"/>}</button></header>
       <div id={contentId} hidden={!expanded}>
         {feedback&&<div className={feedback.error?'alert error':'status-result'} role={feedback.error?'alert':'status'}>{feedback.error||feedback.message}</div>}
-        <div className="form-grid schedule-grid"><label className="span-2">Select Election<select required value={electionId} onChange={event=>selectScheduleElection(group,event.target.value)}><option value="">Select an election</option>{rows.map(election=><option key={election.id} value={election.id}>{safeText(election.name)} · ID {election.id}</option>)}</select></label><label>Opening date<input required type="date" value={current.openDate||''} disabled={locked} onChange={e=>changeSchedule(stage,'openDate',e.target.value)}/></label><label>Opening time<input required type="time" value={current.openTime||''} disabled={locked} onChange={e=>changeSchedule(stage,'openTime',e.target.value)}/></label><label>Closing date<input required type="date" value={current.closeDate||''} disabled={locked} onChange={e=>changeSchedule(stage,'closeDate',e.target.value)}/></label><label>Closing time<input required type="time" value={current.closeTime||''} disabled={locked} onChange={e=>changeSchedule(stage,'closeTime',e.target.value)}/></label><div className="form-actions"><button type="button" className="primary" onClick={()=>saveSchedule(stage)} disabled={!electionId||scheduleSaving[stage]||locked}>{scheduleSaving[stage]?'Saving...':scheduleEditing[stage]?'Update Schedule':saved?'Schedule Saved':'Save Schedule'}</button></div></div>
+        <div className="form-grid schedule-grid"><label className="span-2">Select Election<select required value={electionId} onChange={event=>selectScheduleElection(group,event.target.value)}><option value="">Select an election</option>{rows.map(election=><option key={election.id} value={election.id}>{electionOptionLabel(election)}</option>)}</select></label><label>Opening date<input required type="date" value={current.openDate||''} disabled={locked} onChange={e=>changeSchedule(stage,'openDate',e.target.value)}/></label><label>Opening time<input required type="time" value={current.openTime||''} disabled={locked} onChange={e=>changeSchedule(stage,'openTime',e.target.value)}/></label><label>Closing date<input required type="date" value={current.closeDate||''} disabled={locked} onChange={e=>changeSchedule(stage,'closeDate',e.target.value)}/></label><label>Closing time<input required type="time" value={current.closeTime||''} disabled={locked} onChange={e=>changeSchedule(stage,'closeTime',e.target.value)}/></label><div className="form-actions"><button type="button" className="primary" onClick={()=>saveSchedule(stage)} disabled={!electionId||scheduleSaving[stage]||locked}>{scheduleSaving[stage]?'Saving...':scheduleEditing[stage]?'Update Schedule':saved?'Schedule Saved':'Save Schedule'}</button></div></div>
       </div>
     </section>;
   };
@@ -985,7 +987,7 @@ function Elections() {
       <header className="schedule-card-header"><div><h3>Election Preparation and Voting Schedule Table</h3><p>Preparation and voting records linked to their election</p></div><button type="button" className="schedule-expand-icon" aria-label={`${expanded?'Collapse':'Expand'} election preparation and voting`} aria-expanded={expanded} aria-controls={contentId} onClick={()=>toggleScheduleForm('preparationVoting')}>{expanded?<Minus aria-hidden="true"/>:<Plus aria-hidden="true"/>}</button></header>
       <div id={contentId} hidden={!expanded}>
         {feedback&&<div className={feedback.error?'alert error':'status-result'} role={feedback.error?'alert':'status'}>{feedback.error||feedback.message}</div>}
-        <div className="form-grid schedule-grid"><label className="span-2">Select Election<select required value={electionId} onChange={event=>selectScheduleElection('preparationVoting',event.target.value)}><option value="">Select an election</option>{rows.map(election=><option key={election.id} value={election.id}>{safeText(election.name)} · ID {election.id}</option>)}</select></label></div>
+        <div className="form-grid schedule-grid"><label className="span-2">Select Election<select required value={electionId} onChange={event=>selectScheduleElection('preparationVoting',event.target.value)}><option value="">Select an election</option>{rows.map(election=><option key={election.id} value={election.id}>{electionOptionLabel(election)}</option>)}</select></label></div>
         {periodFields('preparation')}
         {periodFields('voting')}
         <div className="form-actions"><button type="button" className="primary" onClick={savePreparationVoting} disabled={!electionId||scheduleSaving.preparationVoting||locked}>{scheduleSaving.preparationVoting?'Saving...':locked?'Schedule Saved':'Save Preparation and Voting'}</button></div>
@@ -1002,7 +1004,7 @@ function Elections() {
       if(!current?.openDate||!current?.closeDate)return [];
       return [{
         electionName:safeText(election.name),
-        electionId:election.id,
+        electionId:displayElectionNumber(election.id),
         status:<span className={`badge ${statusClass(current.status)}`}>{safeText(current.status||'Scheduled')}</span>,
         opening:`${safeText(current.openDate)} ${safeText(current.openTime||'00:00')}`,
         closing:`${safeText(current.closeDate)} ${safeText(current.closeTime||'23:59')}`,
@@ -1012,7 +1014,7 @@ function Elections() {
     });
     return <section className="panel schedule-record" key={`${stage}-record`}><DataTable columns={[
       {key:'electionName',label:'Election Name'},
-      {key:'electionId',label:'Election ID'},
+      {key:'electionId',label:'Election No.'},
       {key:'status',label:'Status'},
       {key:'opening',label:'Opening'},
       {key:'closing',label:'Closing'},
@@ -1028,7 +1030,7 @@ function Elections() {
       if(!preparation?.openDate&&!voting?.openDate)return [];
       return [{
         electionName:safeText(election.name),
-        electionId:election.id,
+        electionId:displayElectionNumber(election.id),
         preparationOpening:preparation?.openDate?`${preparation.openDate} ${preparation.openTime||''}`:'—',
         preparationClosing:preparation?.closeDate?`${preparation.closeDate} ${preparation.closeTime||''}`:'—',
         votingOpening:voting?.openDate?`${voting.openDate} ${voting.openTime||''}`:'—',
@@ -1037,7 +1039,7 @@ function Elections() {
         actions:<div className="schedule-action-pair">{scheduleActions('preparation',election.id,preparation)}{scheduleActions('voting',election.id,voting)}</div>,
       }];
     });
-    return <section className="panel schedule-record"><DataTable columns={['electionName','electionId','preparationOpening','preparationClosing','votingOpening','votingClosing','status','actions']} rows={records} empty="No schedules available."/></section>;
+    return <section className="panel schedule-record"><DataTable columns={['electionName',{key:'electionId',label:'Election No.'},'preparationOpening','preparationClosing','votingOpening','votingClosing','status','actions']} rows={records} empty="No schedules available."/></section>;
   };
   const completedRows=rows.filter(election=>['Completed','Published','Certified','Under Verification','Closed'].includes(election.status)||election.certified||election.published);
   return <>
@@ -1059,9 +1061,9 @@ function Elections() {
     {preparationVotingCard()}
     {preparationVotingRecord()}
     <section className="panel election-record-panel"><PageHeader title="E. Election Record Publish Table" subtitle="Completed elections, verified vote totals, and publication details"/>
-      <DataTable columns={['name','electionId','electionDate','status','totalRegisteredVoters','totalVotesCast','publishedAt','publishedBy','actions']} rows={completedRows.map(election=>({
+      <DataTable columns={['name',{key:'electionId',label:'Election No.'},'electionDate','status','totalRegisteredVoters','totalVotesCast','publishedAt','publishedBy','actions']} rows={completedRows.map(election=>({
         name:safeText(election.name),
-        electionId:election.id,
+        electionId:displayElectionNumber(election.id),
         electionDate:safeText(election.electionDate||election.startDate||'—'),
         status:<span className={`status ${statusClass(election.status)}`}>{safeText(election.status)}</span>,
         totalRegisteredVoters:election.totalRegisteredVoters??0,
