@@ -359,25 +359,28 @@ const openElection = electionId => state.elections.find(election => {
     Date.now() < end;
 });
 const demoPassword = bcrypt.hashSync('Admin@123', 10);
+const testElectionFixtures = process.env.NODE_ENV === 'test';
 const state = {
   users: [
     { id: 1, name: 'Election Administrator', email: 'admin@lofa.org', password: demoPassword, role: 'superadmin' },
   ],
-  members: [
+  members: testElectionFixtures ? [
     { id: 1, name: 'Mary G. Kollie', membershipId: 'LSA-2026-001', electionIds: [1], gender: 'Female', dateOfBirth: '1998-02-14', phone: '+231 770 111 222', email: 'mary@example.com', county: 'Lofa', district: 'Zorzor', institution: 'University of Liberia', course: 'Political Science', year: '4th', status: 'Approved', registrationDate: '2026-11-10' },
     { id: 2, name: 'Joseph K. Mulbah', membershipId: 'LSA-2026-002', electionIds: [1], gender: 'Male', dateOfBirth: '1997-11-03', phone: '+231 775 333 444', email: 'joseph@example.com', county: 'Lofa', district: 'Voinjama', institution: 'Cuttington University', course: 'Public Administration', year: '3rd', status: 'Approved', registrationDate: '2026-11-12' },
-  ],
+  ] : [],
   positions: [
     { id: 1, name: 'President', order: 1, selection: 'One candidate', status: 'Active' },
     { id: 2, name: 'Vice President', order: 2, selection: 'One candidate', status: 'Active' },
     { id: 3, name: 'Secretary General', order: 3, selection: 'One candidate', status: 'Active' },
   ],
-  candidates: [
+  candidates: testElectionFixtures ? [
     { id: 1, name: 'Candidate A', membershipId: 'LSA-2026-001', electionId: 1, positionId: 1, position: 'President', phone: '+231 770 000 001', email: 'candidatea@example.com', biography: 'Committed student leader.', manifesto: 'Transparent leadership and stronger member services.', status: 'Approved' },
     { id: 2, name: 'Candidate B', membershipId: 'LSA-2026-002', electionId: 1, positionId: 1, position: 'President', phone: '+231 770 000 002', email: 'candidateb@example.com', biography: 'Community advocate.', manifesto: 'Unity, accountability and opportunity.', status: 'Approved' },
-  ],
-  elections: [{ id: 1, name: '2026 Lofa Students Association Election', startDate: '2026-12-20T08:00', endDate: '2026-12-30T18:00', status: 'Open', positions: [1, 2, 3], liveVisible: true, certified: false, published: false }],
-  electionSequence: 1,
+  ] : [],
+  elections: testElectionFixtures
+    ? [{ id: 1, name: '2026 Lofa Students Association Election', startDate: '2026-12-20T08:00', endDate: '2026-12-30T18:00', status: 'Open', positions: [1, 2, 3], liveVisible: true, certified: false, published: false }]
+    : [],
+  electionSequence: testElectionFixtures ? 1 : 0,
   ballots: [],
   authorizations: [],
   audit: [{ id: 1, time: now(), action: 'System initialized', actor: 'System', type: 'success' }],
@@ -387,12 +390,12 @@ const state = {
   notifications: [
     { id: 1, role: 'admin', title: 'Candidate application review', message: 'Review pending candidate nominations.', read: false, time: now() },
   ],
-  schedules: {
+  schedules: testElectionFixtures ? {
     '1': {
       ...createElectionSchedules(1),
       voting: { ...createElectionSchedules(1).voting, openDate: '2026-12-20', openTime: '08:00', closeDate: '2026-12-30', closeTime: '18:00' },
     },
-  },
+  } : {},
   workflowDataVersion: 0,
 };
 
@@ -1540,7 +1543,7 @@ app.get('/api/elections/:id/export', auth(['admin', 'superadmin']), (req, res) =
   res.setHeader('Content-Disposition', `attachment; filename="election-${election.id}-record.csv"`);
   res.send(csv);
 });
-app.delete('/api/elections/:id', auth(['admin', 'superadmin']), (req, res) => {
+app.delete('/api/elections/:id', auth(['admin', 'superadmin']), async (req, res) => {
   const index = state.elections.findIndex(item => item.id === Number(req.params.id));
   if (index < 0) return res.status(404).json({ error: 'Election not found' });
   const election = state.elections[index];
@@ -1557,7 +1560,17 @@ app.delete('/api/elections/:id', auth(['admin', 'superadmin']), (req, res) => {
       state.ballots.some(ballot => ballot.electionId === election.id) ||
       state.authorizations.some(authorization => authorization.electionId === election.id)
     ) return res.status(409).json({ error: 'An election with voting activity cannot be deleted.' });
-  } else {
+  }
+  const previousState = {
+    elections: [...state.elections],
+    schedules: { ...state.schedules },
+    candidates: [...state.candidates],
+    members: state.members.map(member => ({ ...member, electionIds: [...(member.electionIds || [])] })),
+    ballots: [...state.ballots],
+    authorizations: [...state.authorizations],
+    audit: [...state.audit],
+  };
+  if (developmentTestDelete) {
     state.ballots = state.ballots.filter(ballot => ballot.electionId !== election.id);
     state.authorizations = state.authorizations.filter(authorization => authorization.electionId !== election.id);
   }
@@ -1568,7 +1581,12 @@ app.delete('/api/elections/:id', auth(['admin', 'superadmin']), (req, res) => {
     member.electionIds = (member.electionIds || []).filter(id => id !== election.id);
   });
   audit(`${developmentTestDelete ? 'Test election' : 'Draft election'} deleted: ${election.name}`, req.user.name, developmentTestDelete ? 'security' : 'info');
-  persistState();
+  try {
+    await persistState({ throwOnError: true });
+  } catch {
+    Object.assign(state, previousState);
+    return res.status(500).json({ error: 'Could not save the election deletion. Please try again.' });
+  }
   res.status(204).end();
 });
 

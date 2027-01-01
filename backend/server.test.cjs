@@ -802,6 +802,12 @@ test('health and public candidates endpoints work', async t => {
     method: 'DELETE',
     token: loginBody.token,
   })).status, 204);
+  const electionsAfterDelete = await request('/api/elections', { token: loginBody.token }).then(response => response.json());
+  assert.equal(electionsAfterDelete.some(election => election.id === createdElectionBody.id), false);
+  assert.equal((await request(`/api/elections/${createdElectionBody.id}`, {
+    method: 'DELETE',
+    token: loginBody.token,
+  })).status, 404);
 
   const publishedElection = await request('/api/elections', {
     method: 'POST',
@@ -1041,5 +1047,28 @@ test('health and public candidates endpoints work', async t => {
     assert.equal(pdf.status, 200, `${type} printable export`);
     assert.match(pdf.headers.get('content-type'), /text\/html/);
   }
+});
+
+test('production mode does not start with a seeded election', async t => {
+  const port = 5068;
+  const child = spawn(process.execPath, ['server.cjs'], {
+    cwd: __dirname,
+    env: { ...process.env, PORT: String(port), DATABASE_URL: '', JWT_SECRET: 'test-secret', TZ: 'UTC', NODE_ENV: 'production' },
+    stdio: 'inherit',
+  });
+  t.after(() => child.kill());
+
+  await waitForServer(port, child);
+  const login = await fetch(`http://127.0.0.1:${port}/api/auth/login`, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ email: 'admin@lofa.org', password: 'Admin@123' }),
+  });
+  assert.equal(login.status, 200);
+  const loginBody = await login.json();
+  const elections = await fetch(`http://127.0.0.1:${port}/api/elections`, {
+    headers: { Authorization: `Bearer ${loginBody.token}` },
+  }).then(response => response.json());
+  assert.deepEqual(elections, []);
 });
 
