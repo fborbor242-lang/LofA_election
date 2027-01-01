@@ -12,6 +12,8 @@ const crypto = require('crypto');
 const path = require('path');
 const fs = require('fs');
 const multer = require('multer');
+const { normalizeUnusedElectionId } = require('./election-id-migration.cjs');
+const APPLICATION_DATA_RESET_ACTION = 'One-time application-data reset completed; administrator accounts and position definitions were preserved.';
 
 const resetTokens = new Map();
 
@@ -368,6 +370,7 @@ async function initPostgres() {
   `);
   const saved = await pool.query("SELECT value FROM app_state WHERE key = 'runtime-state'");
   let scheduleTimezoneUpdated = false;
+  let electionIdNormalized = false;
   if (saved.rows.length) {
     const snapshot = saved.rows[0].value;
     if (snapshot.users) state.users = snapshot.users;
@@ -410,19 +413,31 @@ async function initPostgres() {
       String(election.id),
       { ...createElectionSchedules(election.id), ...(state.schedules[String(election.id)] || {}) },
     ]));
-    if ((snapshot.workflowDataVersion || 0) < 1) {
+    if (Number.isSafeInteger(snapshot.workflowDataVersion)) state.workflowDataVersion = snapshot.workflowDataVersion;
+    const applicationDataResetCompleted = state.audit.some(entry => entry.action === APPLICATION_DATA_RESET_ACTION);
+    if ((snapshot.workflowDataVersion || 0) < 1 && !applicationDataResetCompleted) {
       state.members = [];
       state.candidates = [];
       state.elections = [];
+      state.electionSequence = 0;
       state.ballots = [];
       state.authorizations = [];
       state.contactMessages = [];
       state.contactMessageSequence = 1;
       state.notifications = [];
       state.schedules = {};
-      state.audit = [{ id: 1, time: now(), action: 'One-time application-data reset completed; administrator accounts and position definitions were preserved.', actor: 'System', type: 'security' }];
+      state.audit = [{ id: 1, time: now(), action: APPLICATION_DATA_RESET_ACTION, actor: 'System', type: 'security' }];
       state.workflowDataVersion = 1;
       scheduleTimezoneUpdated = true;
+    } else if (applicationDataResetCompleted) state.workflowDataVersion = 1;
+
+    const previousElectionId = normalizeUnusedElectionId(state, SCHEDULE_STAGES, scheduleBounds);
+    if (previousElectionId !== null) {
+      electionIdNormalized = true;
+      audit('Unused election ID corrected after application data reset', 'System', 'security', {
+        previousElectionId,
+        electionId: 1,
+      });
     }
   } else state.workflowDataVersion = 1;
   const userCount = state.users.length;
@@ -430,7 +445,7 @@ async function initPostgres() {
   state.members.forEach(member => {
     if (member.dateOfBirth) member.dateOfBirth = String(member.dateOfBirth).slice(0, 10);
   });
-  if (state.users.length !== userCount || scheduleTimezoneUpdated) await persistState();
+  if (state.users.length !== userCount || scheduleTimezoneUpdated || electionIdNormalized) await persistState();
 }
 
 async function persistState({ throwOnError = false } = {}) {
