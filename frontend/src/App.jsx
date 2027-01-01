@@ -1084,25 +1084,36 @@ class PageErrorBoundary extends Component {
 function PublicBrand() {
   const path=window.location.pathname;
   const [menuOpen,setMenuOpen]=useState(false);
-  const links=[
-    ['/', 'Home'],
-    ['/public/about','About the Election'],
-    ['/public/register','Register as a Member'],
-    ['/public/candidate-registration','Candidate Registration'],
-    ['/public/candidate-status','Track Candidate Application'],
-    ['/public/vote','Cast Your Vote'],
-    ['/public/status','Check Registration Status'],
-    ['/public/candidates','View Candidates'],
-    ['/public/timetable','Election Timetable'],
-    ['/public/final-results','Final Results'],
-    ['/public/contact','Contact'],
+  const groups=[
+    ['Explore',[
+      ['/public/about','About the Election'],
+      ['/public/candidates','View Candidates'],
+      ['/public/timetable','Election Timetable'],
+      ['/public/final-results','Final Results'],
+      ['/public/contact','Contact'],
+    ]],
+    ['Participate',[
+      ['/public/register','Register as a Member'],
+      ['/public/candidate-registration','Candidate Registration'],
+      ['/public/vote','Cast Your Vote'],
+    ]],
+    ['Application Status',[
+      ['/public/status','Check Registration Status'],
+      ['/public/candidate-status','Track Candidate Application'],
+    ]],
   ];
   const isActive=(href)=>href==='/'?path==='/' || path==='':path.startsWith(href);
   return <header className="public-nav">
     <a className="public-brand" href="/"><div className="crest">LSA</div><div><strong>LOFA STUDENTS ASSOCIATION</strong><span>ONLINE ELECTION MANAGEMENT SYSTEM</span></div></a>
     <button className="public-menu-button" type="button" aria-label={menuOpen?'Close navigation menu':'Open navigation menu'} aria-expanded={menuOpen} onClick={()=>setMenuOpen(open=>!open)}>{menuOpen?<X/>:<Menu/>}</button>
-    <nav className={menuOpen?'public-nav-open':''}>
-      {links.map(([href,label])=><a key={href} href={href} className={isActive(href)?'active':''} onClick={()=>setMenuOpen(false)}>{label}</a>)}
+    <nav aria-label="Public navigation" className={menuOpen?'public-nav-open':''}>
+      <a href="/" className={isActive('/')?'active':''} onClick={()=>setMenuOpen(false)}>Home</a>
+      {groups.map(([label,links])=><details className="public-nav-group" key={label}>
+        <summary className={links.some(([href])=>isActive(href))?'active':''}>{label}</summary>
+        <div className="public-nav-dropdown">
+          {links.map(([href,linkLabel])=><a key={href} href={href} className={isActive(href)?'active':''} onClick={()=>setMenuOpen(false)}>{linkLabel}</a>)}
+        </div>
+      </details>)}
       <a href="/login" className={`public-login ${path.startsWith('/login')?'active':''}`} onClick={()=>setMenuOpen(false)}>Admin Login</a>
     </nav>
   </header>;
