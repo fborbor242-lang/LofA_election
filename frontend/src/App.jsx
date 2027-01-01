@@ -68,6 +68,11 @@ const publicSeoPages = {
     description: 'Secure sign-in for Lofa Students Association election administrators.',
     indexable: false,
   },
+  '/reset-password': {
+    title: 'Reset Administrator Password | Lofa Students Association',
+    description: 'Securely reset a Lofa Students Association administrator password.',
+    indexable: false,
+  },
   '/admin': {
     title: 'Election Administration | Lofa Students Association',
     description: 'Protected election administration portal.',
@@ -82,7 +87,7 @@ const publicSeoPages = {
 
 function setPageSeo(path, override = {}) {
   const isFinalDetail = /^\/public\/final\/[^/]+$/.test(path);
-  const isPrivatePath = path.startsWith('/admin') || path.startsWith('/member') || path.startsWith('/login');
+  const isPrivatePath = path.startsWith('/admin') || path.startsWith('/member') || path.startsWith('/login') || path.startsWith('/reset-password');
   const config = {
     title: 'Lofa Students Association Elections | Official Information',
     description: 'Official election information from the Lofa Students Association.',
@@ -186,6 +191,10 @@ function Login() {
   const [email, setEmail] = useState('');
   const [password, setPassword] = useState('');
   const [showPassword, setShowPassword] = useState(false);
+  const [resetMode, setResetMode] = useState(false);
+  const [resetMessage, setResetMessage] = useState('');
+  const [resetError, setResetError] = useState('');
+  const [resetSubmitting, setResetSubmitting] = useState(false);
   const [error, setError] = useState(() => new URLSearchParams(window.location.search).get('session') === 'expired'
     ? 'Your session expired or is no longer valid. Please sign in again.'
     : '');
@@ -201,14 +210,82 @@ function Login() {
       window.location.assign('/admin');
     } catch (err) { setError(err.message); }
   };
-  return <><PublicBrand/><main className="login-page public-login-page"><form className="login-card" onSubmit={submit}>
+  const requestPasswordReset = async event => {
+    event.preventDefault();
+    setResetError('');
+    setResetMessage('');
+    setResetSubmitting(true);
+    try {
+      const result = await api('/api/auth/password-reset/request', {
+        method: 'POST',
+        body: JSON.stringify({ email }),
+      });
+      setResetMessage(result.message);
+    } catch (err) {
+      setResetError(err.message);
+    } finally {
+      setResetSubmitting(false);
+    }
+  };
+  const enterResetMode = () => {
+    setResetMode(true);
+    setResetError('');
+    setResetMessage('');
+  };
+  return <><PublicBrand/><main className="login-page public-login-page"><form className="login-card" onSubmit={resetMode?requestPasswordReset:submit}>
     <div className="login-logo"><div className="crest large flag-crest"><img src="/lofa-flag.png" alt="Lofa Students Association flag"/></div><h1>LOFA STUDENTS ASSOCIATION</h1><p>ONLINE ELECTION MANAGEMENT SYSTEM</p></div>
-    <h2>Administrator Login</h2>
-    {error && <div className="alert error">{error}</div>}
-    <label>Administrator email<input type="email" value={email} onChange={e=>setEmail(e.target.value)} required /></label>
-    <label>Password<div className="login-password-field"><input type={showPassword?'text':'password'} autoComplete="current-password" value={password} onChange={e=>setPassword(e.target.value)} required /><button type="button" className="login-password-toggle" aria-label={showPassword?'Hide password':'Show password'} aria-pressed={showPassword} onClick={()=>setShowPassword(visible=>!visible)}>{showPassword?<EyeOff/>:<Eye/>}</button></div></label>
-    <button className="primary full" type="submit">Sign In</button>
+    <h2>{resetMode?'Reset Administrator Password':'Administrator Login'}</h2>
+    {resetMode?<>
+      <p className="login-help">Enter your administrator email and we will send a secure password reset link if the account exists.</p>
+      {resetError&&<div className="alert error" role="alert">{resetError}</div>}
+      {resetMessage&&<div className="status-result" role="status">{resetMessage}</div>}
+      <label>Administrator email<input type="email" autoComplete="email" value={email} onChange={e=>setEmail(e.target.value)} required /></label>
+      <button className="primary full" type="submit" disabled={resetSubmitting}>{resetSubmitting?'Sending...':'Send Reset Link'}</button>
+      <button className="login-reset-link" type="button" onClick={()=>setResetMode(false)}>Back to Sign In</button>
+    </>:<>
+      {error&&<div className="alert error" role="alert">{error}</div>}
+      <label>Administrator email<input type="email" autoComplete="username" value={email} onChange={e=>setEmail(e.target.value)} required /></label>
+      <label>Password<div className="login-password-field"><input type={showPassword?'text':'password'} autoComplete="current-password" value={password} onChange={e=>setPassword(e.target.value)} required /><button type="button" className="login-password-toggle" aria-label={showPassword?'Hide password':'Show password'} aria-pressed={showPassword} onClick={()=>setShowPassword(visible=>!visible)}>{showPassword?<EyeOff/>:<Eye/>}</button></div></label>
+      <button className="primary full" type="submit">Sign In</button>
+      <button className="login-reset-link" type="button" onClick={enterResetMode}>Forgot Password?</button>
+    </>}
   </form></main><PublicFooter/></>;
+}
+
+function PasswordReset() {
+  const token = new URLSearchParams(window.location.search).get('token') || '';
+  const [password,setPassword]=useState('');
+  const [confirmation,setConfirmation]=useState('');
+  const [error,setError]=useState('');
+  const [complete,setComplete]=useState(false);
+  const [submitting,setSubmitting]=useState(false);
+  const submit=async event=>{
+    event.preventDefault();
+    setError('');
+    if(password!==confirmation){
+      setError('The passwords do not match.');
+      return;
+    }
+    setSubmitting(true);
+    try {
+      await api('/api/auth/password-reset',{method:'POST',body:JSON.stringify({token,password})});
+      setComplete(true);
+    } catch(err) {
+      setError(err.message);
+    } finally {
+      setSubmitting(false);
+    }
+  };
+  return <><PublicBrand/><main className="login-page public-login-page"><section className="login-card">
+    <div className="login-logo"><div className="crest large flag-crest"><img src="/lofa-flag.png" alt="Lofa Students Association flag"/></div><h1>LOFA STUDENTS ASSOCIATION</h1><p>ONLINE ELECTION MANAGEMENT SYSTEM</p></div>
+    <h2>Reset Administrator Password</h2>
+    {complete?<><div className="status-result" role="status">Your password has been updated. Sign in with your new password.</div><button className="primary full" type="button" onClick={()=>window.location.assign('/login')}>Back to Sign In</button></>:!token?<><div className="alert error" role="alert">This reset link is missing or invalid. Request a new link from the login page.</div><button className="secondary full" type="button" onClick={()=>window.location.assign('/login')}>Back to Sign In</button></>:<form className="password-reset-form" onSubmit={submit}>
+      {error&&<div className="alert error" role="alert">{error}</div>}
+      <label>New password<input type="password" autoComplete="new-password" minLength={8} value={password} onChange={event=>setPassword(event.target.value)} required/></label>
+      <label>Confirm new password<input type="password" autoComplete="new-password" minLength={8} value={confirmation} onChange={event=>setConfirmation(event.target.value)} required/></label>
+      <button className="primary full" type="submit" disabled={submitting}>{submitting?'Updating...':'Update Password'}</button>
+    </form>}
+  </section></main><PublicFooter/></>;
 }
 
 function Modal({ title, onClose, children }) {
@@ -974,6 +1051,12 @@ function GenericPage({ name }) {
   const [settingsError,setSettingsError]=useState('');
   const [settingsLoading,setSettingsLoading]=useState(true);
   const [settingsSaving,setSettingsSaving]=useState(false);
+  const [smtpSettings,setSmtpSettings]=useState({configured:false,email:''});
+  const [smtpAppPassword,setSmtpAppPassword]=useState('');
+  const [smtpLoading,setSmtpLoading]=useState(true);
+  const [smtpSaving,setSmtpSaving]=useState(false);
+  const [smtpError,setSmtpError]=useState('');
+  const [smtpSuccess,setSmtpSuccess]=useState('');
   const [reportError,setReportError]=useState('');
   const [reportBusy,setReportBusy]=useState(false);
   useEffect(()=>{
@@ -984,6 +1067,10 @@ function GenericPage({ name }) {
         .then(value=>{if(active){setSettings({...value,developmentMode:value.developmentMode===true});setSettingsError('');}})
         .catch(error=>{if(active)setSettingsError(error.message);})
         .finally(()=>{if(active)setSettingsLoading(false);});
+      api('/api/settings/smtp')
+        .then(value=>{if(active)setSmtpSettings({configured:value.configured===true,email:value.email||''});})
+        .catch(error=>{if(active)setSmtpError(error.message);})
+        .finally(()=>{if(active)setSmtpLoading(false);});
       return()=>{active=false;};
     }
     api(name==='Audit Logs'?'/api/audit':`/api/reports/${statusClass(name).replaceAll('-','-')}`).then(d=>setRows(Array.isArray(d)?d:(d&&Array.isArray(d.audit)?d.audit:[]))).catch(()=>setRows([]));
@@ -1015,6 +1102,25 @@ function GenericPage({ name }) {
       setSettingsError(error.message);
     } finally {
       setSettingsSaving(false);
+    }
+  };
+  const saveSmtpSettings=async event=>{
+    event.preventDefault();
+    setSmtpSaving(true);
+    setSmtpError('');
+    setSmtpSuccess('');
+    try {
+      const updated=await api('/api/settings/smtp',{
+        method:'PUT',
+        body:JSON.stringify({email:smtpSettings.email,appPassword:smtpAppPassword}),
+      });
+      setSmtpSettings(updated);
+      setSmtpAppPassword('');
+      setSmtpSuccess('Gmail settings verified and saved. Password reset emails are ready.');
+    } catch(error) {
+      setSmtpError(error.message);
+    } finally {
+      setSmtpSaving(false);
     }
   };
   const generateReport=async(type,format)=>{
@@ -1060,8 +1166,24 @@ function GenericPage({ name }) {
       setReportBusy(false);
     }
   };
+  const settingsContent=<>
+    {settingsError&&<div className="alert error settings-error" role="alert">{settingsError}</div>}
+    <div className="settings-grid"><label>Association name<input value="LOFA STUDENTS ASSOCIATION" readOnly/></label><label>Live results visibility<select><option>Committee and public</option><option>Committee only</option></select></label><label>Default position selection<select><option>One candidate per position</option><option>Multiple candidates per position</option></select></label><button className="primary">Save Settings</button></div>
+    <section className="development-mode-card"><div className="development-mode-controls"><h3>Development Mode</h3><span className="development-mode-label">{settings.developmentMode?'Enabled':'Disabled'}</span><button className={`development-mode-toggle ${settings.developmentMode?'enabled':''}`} type="button" role="switch" aria-checked={settings.developmentMode} disabled={settingsLoading||settingsSaving} onClick={toggleDevelopmentMode}>{settingsLoading?'Loading...':settingsSaving?'Saving...':settings.developmentMode?'ON':'OFF'}</button></div><p>Allows the administrator to delete test elections regardless of their status during system development and testing.</p><small>Only elections explicitly marked as test elections can bypass published or certified election protections.</small></section>
+    <section className="settings-email-card">
+      <div className="settings-email-heading"><div><h3>Password Reset Email</h3><p>Connect a Gmail account to send secure administrator reset links.</p></div><span className={`settings-email-status ${smtpSettings.configured?'configured':''}`}>{smtpLoading?'Checking...':smtpSettings.configured?`Verified: ${smtpSettings.email}`:'Not configured'}</span></div>
+      {smtpError&&<div className="alert error" role="alert">{smtpError}</div>}
+      {smtpSuccess&&<div className="status-result" role="status">{smtpSuccess}</div>}
+      <form className="settings-grid settings-email-form" onSubmit={saveSmtpSettings}>
+        <label>Gmail account email<input type="email" autoComplete="email" value={smtpSettings.email} onChange={event=>setSmtpSettings({...smtpSettings,email:event.target.value})} required/></label>
+        <label>16-character Google App Password<input type="password" autoComplete="new-password" minLength={16} maxLength={19} value={smtpAppPassword} onChange={event=>setSmtpAppPassword(event.target.value)} placeholder={smtpSettings.configured?'Enter a new app password to update':'Paste the 16-character app password'} required/></label>
+        <button className="primary" type="submit" disabled={smtpLoading||smtpSaving}>{smtpSaving?'Verifying and saving...':'Save Email Settings'}</button>
+      </form>
+      <p className="settings-email-help">Use a Google App Password, not your normal Google password. Passwords are encrypted before storage and are never shown again.</p>
+    </section>
+  </>;
   return <><PageHeader title={titles[name]?.[0]||name} subtitle={titles[name]?.[1]}/><section className="panel">
-    {name==='Reports'?<>{reportError&&<div className="alert error" role="alert">{reportError}</div>}<div className="report-grid">{reportTypes.map(([type,title])=><article className="report-card" key={type}><div className="report-card-title"><FileText/><b>{title}</b></div><div className="report-card-actions"><button disabled={reportBusy} onClick={()=>generateReport(type,'pdf')}>PDF</button><button disabled={reportBusy} onClick={()=>generateReport(type,'csv')}>Excel</button><button disabled={reportBusy} onClick={()=>generateReport(type,'print')}>Print</button></div></article>)}</div></>:name==='Settings'?<>{settingsError&&<div className="alert error settings-error" role="alert">{settingsError}</div>}<div className="settings-grid"><label>Association name<input value="LOFA STUDENTS ASSOCIATION" readOnly/></label><label>Live results visibility<select><option>Committee and public</option><option>Committee only</option></select></label><label>Default position selection<select><option>One candidate per position</option><option>Multiple candidates per position</option></select></label><button className="primary">Save Settings</button></div><section className="development-mode-card"><div className="development-mode-controls"><h3>Development Mode</h3><span className="development-mode-label">{settings.developmentMode?'Enabled':'Disabled'}</span><button className={`development-mode-toggle ${settings.developmentMode?'enabled':''}`} type="button" role="switch" aria-checked={settings.developmentMode} disabled={settingsLoading||settingsSaving} onClick={toggleDevelopmentMode}>{settingsLoading?'Loading...':settingsSaving?'Saving...':settings.developmentMode?'ON':'OFF'}</button></div><p>Allows the administrator to delete test elections regardless of their status during system development and testing.</p><small>Only elections explicitly marked as test elections can bypass published or certified election protections.</small></section></>:<DataTable columns={['time','actor','action','type']} rows={rows}/>}
+    {name==='Reports'?<>{reportError&&<div className="alert error" role="alert">{reportError}</div>}<div className="report-grid">{reportTypes.map(([type,title])=><article className="report-card" key={type}><div className="report-card-title"><FileText/><b>{title}</b></div><div className="report-card-actions"><button disabled={reportBusy} onClick={()=>generateReport(type,'pdf')}>PDF</button><button disabled={reportBusy} onClick={()=>generateReport(type,'csv')}>Excel</button><button disabled={reportBusy} onClick={()=>generateReport(type,'print')}>Print</button></div></article>)}</div></>:name==='Settings'?settingsContent:<DataTable columns={['time','actor','action','type']} rows={rows}/>}
   </section></>;
 }
 
@@ -1550,6 +1672,7 @@ function PublicHome() {
 
 function PublicShell() {
   const path=window.location.pathname;
+  if(path==='/reset-password') return <PasswordReset />;
   if(path==='/public/candidate-registration') return <PublicCandidateApplication />;
   if(path==='/public/candidate-status') return <PublicCandidateStatus />;
   if(path==='/public/vote') return <PublicVote />;
@@ -1621,7 +1744,7 @@ export default function App() {
     const timer=setInterval(loadNotifications,30000);
     return()=>{socket.disconnect();clearInterval(timer)};
   }, [user]);
-  if(path==='/' || path.startsWith('/public')) return <PublicShell />;
+  if(path==='/' || path.startsWith('/public') || path==='/reset-password') return <PublicShell />;
   if(path.startsWith('/login')||path.startsWith('/member')) return <Login/>;
   const logout=()=>{
     localStorage.removeItem('lofa-token');

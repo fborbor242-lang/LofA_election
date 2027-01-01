@@ -9,6 +9,7 @@ const { Pool } = require('pg');
 const http = require('http');
 const { Server } = require('socket.io');
 const crypto = require('crypto');
+const nodemailer = require('nodemailer');
 const path = require('path');
 const fs = require('fs');
 const multer = require('multer');
@@ -16,6 +17,46 @@ const { normalizeUnusedElectionId } = require('./election-id-migration.cjs');
 const APPLICATION_DATA_RESET_ACTION = 'One-time application-data reset completed; administrator accounts and position definitions were preserved.';
 
 const resetTokens = new Map();
+const passwordResetLifetimeMs = 30 * 60 * 1000;
+const settingsEncryptionSecret = process.env.SETTINGS_ENCRYPTION_KEY || process.env.JWT_SECRET || '';
+const settingsEncryptionKey = settingsEncryptionSecret &&
+  !['development-only-change-this-secret', 'replace-with-a-long-random-secret'].includes(settingsEncryptionSecret)
+  ? crypto.createHash('sha256').update('lofa-settings-encryption-v1\0').update(settingsEncryptionSecret).digest()
+  : null;
+
+function encryptSmtpPassword(password) {
+  if (!settingsEncryptionKey) throw new Error('Configure SETTINGS_ENCRYPTION_KEY or a non-default JWT_SECRET before saving email credentials.');
+  const iv = crypto.randomBytes(12);
+  const cipher = crypto.createCipheriv('aes-256-gcm', settingsEncryptionKey, iv);
+  const encrypted = Buffer.concat([cipher.update(password, 'utf8'), cipher.final()]);
+  return {
+    iv: iv.toString('base64'),
+    tag: cipher.getAuthTag().toString('base64'),
+    data: encrypted.toString('base64'),
+  };
+}
+
+function decryptSmtpPassword(encrypted) {
+  if (!settingsEncryptionKey) throw new Error('Email credentials cannot be decrypted without the configured settings encryption key.');
+  const decipher = crypto.createDecipheriv('aes-256-gcm', settingsEncryptionKey, Buffer.from(encrypted.iv, 'base64'));
+  decipher.setAuthTag(Buffer.from(encrypted.tag, 'base64'));
+  return Buffer.concat([
+    decipher.update(Buffer.from(encrypted.data, 'base64')),
+    decipher.final(),
+  ]).toString('utf8');
+}
+
+function createGmailTransport(email, password) {
+  if (process.env.NODE_ENV === 'test') {
+    return { verify: async () => true, sendMail: async () => ({ messageId: 'test-message' }) };
+  }
+  return nodemailer.createTransport({
+    host: 'smtp.gmail.com',
+    port: 465,
+    secure: true,
+    auth: { user: email, pass: password },
+  });
+}
 
 const app = express();
 const server = http.createServer(app);
@@ -216,6 +257,13 @@ const identityMatchesMember = (body, member) =>
   String(member.email || '').trim().toLowerCase() === String(body.email || '').trim().toLowerCase() &&
   String(member.dateOfBirth || '').slice(0, 10) === String(body.dateOfBirth || '').slice(0, 10);
 const identityVerifyLimiter = rateLimit({ windowMs: 15 * 60 * 1000, limit: 10, standardHeaders: true, legacyHeaders: false });
+const passwordResetRequestLimiter = rateLimit({
+  windowMs: 15 * 60 * 1000,
+  limit: 5,
+  standardHeaders: true,
+  legacyHeaders: false,
+  message: { error: 'Too many password reset requests. Please try again later.' },
+});
 const openElection = electionId => state.elections.find(election => {
   if (electionId !== undefined && election.id !== Number(electionId)) return false;
   if (election.published || election.certified || !['Open', 'Upcoming', 'Scheduled'].includes(election.status)) return false;
@@ -385,6 +433,11 @@ async function initPostgres() {
     if (snapshot.contactMessages) state.contactMessages = snapshot.contactMessages;
     if (snapshot.contactMessageSequence) state.contactMessageSequence = snapshot.contactMessageSequence;
     if (snapshot.settings) state.settings = { ...state.settings, ...snapshot.settings };
+    if (snapshot.passwordResetTokens) {
+      for (const [tokenHash, record] of Object.entries(snapshot.passwordResetTokens)) {
+        if (record?.expiresAt > Date.now() && Number.isSafeInteger(record.userId)) resetTokens.set(tokenHash, record);
+      }
+    }
     if (snapshot.notifications) state.notifications = snapshot.notifications;
     if (snapshot.schedules) {
       const oldScheduleShape = snapshot.schedules.registration || snapshot.schedules.candidate || snapshot.schedules.election;
@@ -463,6 +516,7 @@ async function persistState({ throwOnError = false } = {}) {
     contactMessages: state.contactMessages,
     contactMessageSequence: state.contactMessageSequence,
     settings: state.settings,
+    passwordResetTokens: Object.fromEntries(resetTokens),
     notifications: state.notifications,
     schedules: state.schedules,
     workflowDataVersion: state.workflowDataVersion,
@@ -877,26 +931,83 @@ app.post('/api/auth/logout', auth(), (req, res) => {
 });
 app.post('/api/auth/activate', (_req, res) => res.status(410).json({ error: 'Member accounts are not supported. Use public identity verification to apply or vote.' }));
 
-app.post('/api/auth/password-reset/request', async (req, res) => {
-  const email = String(req.body.email || '').toLowerCase();
-  const user = state.users.find(u => String(u.email || '').toLowerCase() === email);
-  if (user) {
-    const token = crypto.randomBytes(32).toString('hex');
-    resetTokens.set(token, { userId: user.id, expiresAt: Date.now() + 30 * 60 * 1000 });
+app.post('/api/auth/password-reset/request', passwordResetRequestLimiter, async (req, res) => {
+  const email = String(req.body.email || '').trim().toLowerCase();
+  if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email) || email.length > 254) {
+    return res.status(400).json({ error: 'Enter a valid administrator email address.' });
   }
-  res.json({ message: 'If the account exists, password recovery instructions have been prepared.' });
+  if (!state.settings.smtpEmail || !state.settings.smtpAppPasswordEncrypted) {
+    return res.status(503).json({ error: 'Password recovery email is not configured. Contact the system administrator.' });
+  }
+
+  const user = state.users.find(u => ['admin', 'superadmin'].includes(u.role) && String(u.email || '').toLowerCase() === email);
+  if (user) {
+    const previousResetTokens = new Map(resetTokens);
+    const token = crypto.randomBytes(32).toString('hex');
+    const tokenHash = crypto.createHash('sha256').update(token).digest('hex');
+    const expiresAt = Date.now() + passwordResetLifetimeMs;
+    for (const [storedHash, record] of resetTokens) {
+      if (record.expiresAt <= Date.now() || record.userId === user.id) resetTokens.delete(storedHash);
+    }
+    resetTokens.set(tokenHash, { userId: user.id, expiresAt });
+    try {
+      await persistState({ throwOnError: true });
+    } catch {
+      resetTokens.clear();
+      for (const [storedHash, record] of previousResetTokens) resetTokens.set(storedHash, record);
+      return res.status(500).json({ error: 'Could not prepare the password reset email. Please try again.' });
+    }
+
+    try {
+      const baseUrl = process.env.PUBLIC_APP_URL || process.env.CLIENT_ORIGIN || 'https://lof-a-election.vercel.app';
+      const resetUrl = new URL('/reset-password', baseUrl.split(',')[0].trim());
+      resetUrl.searchParams.set('token', token);
+      const transport = createGmailTransport(
+        state.settings.smtpEmail,
+        decryptSmtpPassword(state.settings.smtpAppPasswordEncrypted)
+      );
+      await transport.sendMail({
+        from: { name: 'Lofa Students Association Elections', address: state.settings.smtpEmail },
+        to: user.email,
+        subject: 'Reset your administrator password',
+        text: `A password reset was requested for your administrator account. Use this link within 30 minutes:\n\n${resetUrl.href}\n\nIf you did not request this, you can ignore this email.`,
+      });
+    } catch (error) {
+      resetTokens.clear();
+      for (const [storedHash, record] of previousResetTokens) resetTokens.set(storedHash, record);
+      try {
+        await persistState({ throwOnError: true });
+      } catch (persistError) {
+        console.error('Could not remove an unsent password reset token:', persistError.message);
+      }
+      console.error('Could not deliver a password reset email:', error.code || error.name);
+      return res.status(503).json({ error: 'Could not deliver the reset email. Please try again later.' });
+    }
+  }
+  res.json({ message: 'If an administrator account exists for this email, a password reset link has been sent.' });
 });
 
 app.post('/api/auth/password-reset', async (req, res) => {
-  const record = resetTokens.get(String(req.body.token || ''));
+  const submittedToken = String(req.body.token || '');
+  const tokenHash = crypto.createHash('sha256').update(submittedToken).digest('hex');
+  const record = resetTokens.get(tokenHash);
   if (!record || record.expiresAt < Date.now()) return res.status(400).json({ error: 'Reset token is invalid or expired.' });
   if (!req.body.password || String(req.body.password).length < 8) return res.status(400).json({ error: 'Password must be at least 8 characters.' });
   const user = state.users.find(u => u.id === record.userId);
   if (!user) return res.status(404).json({ error: 'Account not found.' });
+  const previousPassword = user.password;
+  const previousAuditLength = state.audit.length;
   user.password = await bcrypt.hash(String(req.body.password), 10);
-  resetTokens.delete(String(req.body.token));
-  audit(`Password reset completed`, user.name, 'security');
-  persistState();
+  resetTokens.delete(tokenHash);
+  audit('Password reset completed', user.name, 'security');
+  try {
+    await persistState({ throwOnError: true });
+  } catch {
+    user.password = previousPassword;
+    resetTokens.set(tokenHash, record);
+    state.audit.length = previousAuditLength;
+    return res.status(500).json({ error: 'Could not save the new password. Please try again.' });
+  }
   res.json({ message: 'Password updated successfully.' });
 });
 
@@ -1529,7 +1640,9 @@ app.get('/api/results/final/:electionId', auth(), (req, res) => {
 });
 
 app.get('/api/audit', auth(['admin', 'superadmin']), (_req, res) => res.json(state.audit));
-app.get('/api/settings', auth(['admin', 'superadmin']), (_req, res) => res.json(state.settings));
+app.get('/api/settings', auth(['admin', 'superadmin']), (_req, res) => res.json({
+  developmentMode: state.settings.developmentMode,
+}));
 app.put('/api/settings', auth(['admin', 'superadmin']), async (req, res) => {
   if (typeof req.body.developmentMode !== 'boolean') {
     return res.status(400).json({ error: 'Development Mode must be enabled or disabled with a boolean value.' });
@@ -1548,7 +1661,53 @@ app.put('/api/settings', auth(['admin', 'superadmin']), async (req, res) => {
       return res.status(500).json({ error: 'Could not save Development Mode. Please try again.' });
     }
   }
-  res.json(state.settings);
+  res.json({ developmentMode: state.settings.developmentMode });
+});
+app.get('/api/settings/smtp', auth(['admin', 'superadmin']), (_req, res) => {
+  res.json({
+    configured: Boolean(state.settings.smtpEmail && state.settings.smtpAppPasswordEncrypted),
+    email: state.settings.smtpEmail || '',
+  });
+});
+app.put('/api/settings/smtp', auth(['admin', 'superadmin']), async (req, res) => {
+  const email = String(req.body.email || '').trim().toLowerCase();
+  const appPassword = String(req.body.appPassword || '').replace(/\s/g, '');
+  if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email) || email.length > 254) {
+    return res.status(400).json({ error: 'Enter a valid Gmail address.' });
+  }
+  if (!/^[A-Za-z0-9]{16}$/.test(appPassword)) {
+    return res.status(400).json({ error: 'Enter the 16-character Google App Password. Spaces are optional.' });
+  }
+
+  let encryptedAppPassword;
+  try {
+    encryptedAppPassword = encryptSmtpPassword(appPassword);
+    const transport = createGmailTransport(email, appPassword);
+    try {
+      await transport.verify();
+    } finally {
+      transport.close?.();
+    }
+  } catch (error) {
+    if (!settingsEncryptionKey) {
+      return res.status(503).json({ error: 'Secure email storage is unavailable. Configure SETTINGS_ENCRYPTION_KEY or a non-default JWT_SECRET.' });
+    }
+    console.error('Could not verify Gmail SMTP settings:', error.code || error.name);
+    return res.status(400).json({ error: 'Could not verify Gmail settings. Check the email and 16-character Google App Password.' });
+  }
+
+  const previousSettings = state.settings;
+  const previousAuditLength = state.audit.length;
+  state.settings = { ...state.settings, smtpEmail: email, smtpAppPasswordEncrypted: encryptedAppPassword };
+  audit('Password reset email settings updated', req.user.name, 'security');
+  try {
+    await persistState({ throwOnError: true });
+  } catch {
+    state.settings = previousSettings;
+    state.audit.length = previousAuditLength;
+    return res.status(500).json({ error: 'Could not save email settings. Please try again.' });
+  }
+  res.json({ configured: true, email });
 });
 const reportDefinitions = {
   'member-registration': { title: 'Member registration', columns: ['Member ID', 'Name', 'Membership ID', 'Email', 'County', 'Status', 'Registration date'], rows: () => state.members.map(member => [member.id, member.name, member.membershipId, member.email, member.county, member.status, member.registrationDate]) },

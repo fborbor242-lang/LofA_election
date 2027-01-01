@@ -25,7 +25,7 @@ test('health and public candidates endpoints work', async t => {
   const port = 5067;
   const child = spawn(process.execPath, ['server.cjs'], {
     cwd: __dirname,
-    env: { ...process.env, PORT: String(port), JWT_SECRET: 'test-secret', TZ: 'UTC' },
+    env: { ...process.env, PORT: String(port), JWT_SECRET: 'test-secret', TZ: 'UTC', NODE_ENV: 'test' },
     stdio: 'inherit',
   });
   t.after(() => child.kill());
@@ -102,6 +102,43 @@ test('health and public candidates endpoints work', async t => {
   const defaultSettings = await request('/api/settings', { token: loginBody.token });
   assert.equal(defaultSettings.status, 200);
   assert.deepEqual(await defaultSettings.json(), { developmentMode: false });
+  assert.equal((await request('/api/settings/smtp')).status, 401);
+  const initialSmtpSettings = await request('/api/settings/smtp', { token: loginBody.token });
+  assert.deepEqual(await initialSmtpSettings.json(), { configured: false, email: '' });
+  assert.equal((await request('/api/auth/password-reset/request', {
+    method: 'POST',
+    body: { email: 'admin@lofa.org' },
+  })).status, 503);
+  assert.equal((await request('/api/settings/smtp', {
+    method: 'PUT',
+    token: loginBody.token,
+    body: { email: 'admin@example.com', appPassword: 'short' },
+  })).status, 400);
+  const savedSmtpSettings = await request('/api/settings/smtp', {
+    method: 'PUT',
+    token: loginBody.token,
+    body: { email: 'admin@gmail.com', appPassword: 'abcd efgh ijkl mnop' },
+  });
+  assert.equal(savedSmtpSettings.status, 200);
+  assert.deepEqual(await savedSmtpSettings.json(), { configured: true, email: 'admin@gmail.com' });
+  assert.deepEqual(await request('/api/settings', { token: loginBody.token }).then(response => response.json()), { developmentMode: false });
+  const knownAccountResetRequest = await request('/api/auth/password-reset/request', {
+    method: 'POST',
+    body: { email: 'admin@lofa.org' },
+  });
+  assert.equal(knownAccountResetRequest.status, 200);
+  const genericResetResponse = await knownAccountResetRequest.json();
+  assert.deepEqual(genericResetResponse, { message: 'If an administrator account exists for this email, a password reset link has been sent.' });
+  const unknownAccountResetRequest = await request('/api/auth/password-reset/request', {
+    method: 'POST',
+    body: { email: 'unknown@example.com' },
+  });
+  assert.equal(unknownAccountResetRequest.status, 200);
+  assert.deepEqual(await unknownAccountResetRequest.json(), genericResetResponse);
+  assert.equal((await request('/api/auth/password-reset', {
+    method: 'POST',
+    body: { token: 'invalid-token', password: 'NewPassword123' },
+  })).status, 400);
   assert.equal((await request('/api/settings', {
     method: 'PUT',
     token: loginBody.token,
