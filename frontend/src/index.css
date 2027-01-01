@@ -11,6 +11,7 @@
 .public-nav nav a{position:relative;transition:color .15s ease}.public-nav nav a:not(.public-login):hover,.public-nav nav a:not(.public-login):focus-visible,.public-nav nav a.active:not(.public-login){color:var(--blue)}.public-nav nav a.active:not(.public-login)::after{content:'';position:absolute;left:0;right:0;bottom:-8px;height:3px;border-radius:3px;background:var(--blue)}.public-nav nav a.public-login{box-shadow:0 0 0 2px transparent}.public-nav nav a.public-login:hover,.public-nav nav a.public-login:focus-visible,.public-nav nav a.public-login.active{background:#0648c6;color:white;box-shadow:0 0 0 2px #bcd5ff}
 .badge.deactivated{background:#edf0f5;color:#5d697b}
 .record-table-heading{margin:0 0 14px}
+.election-list-panel thead th{background:var(--header);color:white}
 .row-actions .reject-button{background:#feecec;border-color:#fecaca;color:#b91c1c}
 @media(max-width:700px){
   .schedule-record .table-wrap,.election-record-panel .table-wrap{max-width:none;overflow:visible}

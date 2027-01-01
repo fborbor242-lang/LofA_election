@@ -784,7 +784,7 @@ function Elections() {
   return <>
     <PageHeader title="Election Management" subtitle="Create official elections and manage their independent schedules" action={<button className="primary" onClick={()=>{setEditingElection(null);setForm({name:'',testOnly:false});setOpen(true);}}><Plus/> Create Election</button>}/>
     {scheduleLoadError&&<div className="alert error">{scheduleLoadError}</div>}
-    <section className="panel election-record-panel">
+    <section className="panel election-record-panel election-list-panel">
       <DataTable columns={['electionId','name','status','electionDate','actions']} rows={rows.map(election=>({
         ...election,
         electionId:election.id,
