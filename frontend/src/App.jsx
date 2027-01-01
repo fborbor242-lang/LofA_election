@@ -692,45 +692,18 @@ function Elections() {
   };
   const electionAction=async(election,action)=>{
     const prompts={
-      publish:`Publish final results for "${safeText(election.name)}"?`,
       unpublish:`Unpublish final results for "${safeText(election.name)}"?`,
-      duplicate:`Create a draft copy of "${safeText(election.name)}"?`,
       delete:election.testOnly&&developmentMode
         ?`Permanently delete test election "${safeText(election.name)}" and all voting activity attached to it?`
         :`Delete draft election "${safeText(election.name)}"?`,
     };
     if(prompts[action]&&!window.confirm(prompts[action]))return;
     try {
-      if(action==='download'){
-        const token=localStorage.getItem('lofa-token')||sessionStorage.getItem('lofa-token');
-        const response=await fetch(`${API}/api/elections/${election.id}/export`,{
-          headers:token?{Authorization:`Bearer ${token}`}:{},
-          credentials:'include',
-        });
-        if(!response.ok){
-          let message='Could not download election record.';
-          try{const data=await response.json();if(data.error)message=data.error;}catch{}
-          throw new Error(message);
-        }
-        const blob=await response.blob();
-        const objectUrl=URL.createObjectURL(blob);
-        const link=document.createElement('a');
-        link.href=objectUrl;
-        link.download=`election-${election.id}-record.csv`;
-        document.body.appendChild(link);
-        link.click();
-        link.remove();
-        window.setTimeout(()=>URL.revokeObjectURL(objectUrl),60000);
-        return;
-      }
       const routes={
-        publish:{path:`/api/elections/${election.id}/publish`,method:'POST'},
         unpublish:{path:`/api/elections/${election.id}/unpublish`,method:'POST'},
-        duplicate:{path:`/api/elections/${election.id}/duplicate`,method:'POST'},
         delete:{path:`/api/elections/${election.id}`,method:'DELETE'},
       };
       await api(routes[action].path,{method:routes[action].method});
-      if(action==='duplicate')await loadSchedules();
       await load();
     } catch(error) {
       alert(error.message);
@@ -812,14 +785,14 @@ function Elections() {
     <PageHeader title="Election Management" subtitle="Create official elections and manage their independent schedules" action={<button className="primary" onClick={()=>{setEditingElection(null);setForm({name:'',testOnly:false});setOpen(true);}}><Plus/> Create Election</button>}/>
     {scheduleLoadError&&<div className="alert error">{scheduleLoadError}</div>}
     <section className="panel election-record-panel">
-      <PageHeader title="A. Election Management Table" subtitle="Each saved election has its own Election ID"/>
+      <PageHeader className="election-table-heading" title="A. Election Management Table" subtitle="Each saved election has its own Election ID"/>
       <DataTable columns={['electionId','name','status','electionDate','actions']} rows={rows.map(election=>({
         ...election,
         electionId:election.id,
         name:<>{safeText(election.name)}{election.testOnly&&<span className="election-test-badge">Test</span>}</>,
         status:<span className={`status ${statusClass(election.status)}`}>{safeText(election.status)}</span>,
         electionDate:safeText(election.electionDate||'Not scheduled'),
-        actions:<div className="row-actions election-record-actions"><button onClick={()=>editElection(election)}>Edit</button><button onClick={()=>setTestFlag(election,!election.testOnly)}>{election.testOnly?'Remove test mark':'Mark as test'}</button><button onClick={()=>electionAction(election,'download')}>Download</button><button onClick={()=>electionAction(election,'duplicate')}>Duplicate</button><button className="reject-button" onClick={()=>electionAction(election,'delete')}>Delete</button></div>,
+        actions:<div className="row-actions election-record-actions"><button onClick={()=>editElection(election)}>Edit</button><button onClick={()=>setTestFlag(election,!election.testOnly)}>{election.testOnly?'Remove test mark':'Mark as test'}</button><button className="reject-button" onClick={()=>electionAction(election,'delete')}>Delete</button></div>,
       }))} empty="No elections available."/></section>
     {scheduleCard('registration','B. Member Registration Scheduling Form')}
     {scheduleRecord('registration','Member Registration')}
