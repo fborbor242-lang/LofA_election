@@ -191,6 +191,11 @@ function Login() {
   const [email, setEmail] = useState('');
   const [password, setPassword] = useState('');
   const [showPassword, setShowPassword] = useState(false);
+  const [otpMode, setOtpMode] = useState(false);
+  const [otpChallengeId, setOtpChallengeId] = useState('');
+  const [otpCode, setOtpCode] = useState('');
+  const [loginSubmitting, setLoginSubmitting] = useState(false);
+  const [otpSubmitting, setOtpSubmitting] = useState(false);
   const [resetMode, setResetMode] = useState(false);
   const [resetMessage, setResetMessage] = useState('');
   const [resetError, setResetError] = useState('');
@@ -198,17 +203,43 @@ function Login() {
   const [error, setError] = useState(() => new URLSearchParams(window.location.search).get('session') === 'expired'
     ? 'Your session expired or is no longer valid. Please sign in again.'
     : '');
+  const completeLogin = data => {
+    if (!['admin','superadmin'].includes(data.user.role)) throw new Error('Only administrators can sign in.');
+    localStorage.setItem('lofa-token', data.token);
+    localStorage.setItem('lofa-user', JSON.stringify(data.user));
+    sessionStorage.setItem('lofa-token', data.token);
+    sessionStorage.setItem('lofa-user', JSON.stringify(data.user));
+    window.location.assign('/admin');
+  };
   const submit = async e => {
     e.preventDefault();
+    setLoginSubmitting(true);
+    setError('');
     try {
       const data = await api('/api/auth/login', { method: 'POST', body: JSON.stringify({ email, password }) });
-      if (!['admin','superadmin'].includes(data.user.role)) throw new Error('Only administrators can sign in.');
-      localStorage.setItem('lofa-token', data.token);
-      localStorage.setItem('lofa-user', JSON.stringify(data.user));
-      sessionStorage.setItem('lofa-token', data.token);
-      sessionStorage.setItem('lofa-user', JSON.stringify(data.user));
-      window.location.assign('/admin');
+      if (data.requiresOtp) {
+        setOtpChallengeId(data.challengeId);
+        setOtpCode('');
+        setPassword('');
+        setOtpMode(true);
+        return;
+      }
+      completeLogin(data);
     } catch (err) { setError(err.message); }
+    finally { setLoginSubmitting(false); }
+  };
+  const verifyLoginOtp = async event => {
+    event.preventDefault();
+    setOtpSubmitting(true);
+    setError('');
+    try {
+      const data = await api('/api/auth/login/verify-otp', {
+        method: 'POST',
+        body: JSON.stringify({ challengeId: otpChallengeId, code: otpCode }),
+      }, { retryNetworkErrors: false });
+      completeLogin(data);
+    } catch (err) { setError(err.message); }
+    finally { setOtpSubmitting(false); }
   };
   const requestPasswordReset = async event => {
     event.preventDefault();
@@ -232,9 +263,9 @@ function Login() {
     setResetError('');
     setResetMessage('');
   };
-  return <><PublicBrand/><main className="login-page public-login-page"><form className="login-card" onSubmit={resetMode?requestPasswordReset:submit}>
+  return <><PublicBrand/><main className="login-page public-login-page"><form className="login-card" onSubmit={resetMode?requestPasswordReset:otpMode?verifyLoginOtp:submit}>
     <div className="login-logo"><div className="crest large flag-crest"><img src="/lofa-flag.png" alt="Lofa Students Association flag"/></div><h1>LOFA STUDENTS ASSOCIATION</h1><p>ONLINE ELECTION MANAGEMENT SYSTEM</p></div>
-    <h2>{resetMode?'Reset Administrator Password':'Administrator Login'}</h2>
+    <h2>{resetMode?'Reset Administrator Password':otpMode?'Verify Your Email':'Administrator Login'}</h2>
     {resetMode?<>
       <p className="login-help">Enter your administrator email and we will send a secure password reset link if the account exists.</p>
       {resetError&&<div className="alert error" role="alert">{resetError}</div>}
@@ -242,11 +273,17 @@ function Login() {
       <label>Administrator email<input type="email" autoComplete="email" value={email} onChange={e=>setEmail(e.target.value)} required /></label>
       <button className="primary full" type="submit" disabled={resetSubmitting}>{resetSubmitting?'Sending...':'Send Reset Link'}</button>
       <button className="login-reset-link" type="button" onClick={()=>setResetMode(false)}>Back to Sign In</button>
+    </>:otpMode?<>
+      <p className="login-help">Enter the 8-digit code sent to {email}. It expires in 5 minutes. To get a new code, go back and sign in again.</p>
+      {error&&<div className="alert error" role="alert">{error}</div>}
+      <label>8-digit verification code<input type="text" inputMode="numeric" autoComplete="one-time-code" pattern="[0-9]{8}" maxLength={8} value={otpCode} onChange={event=>setOtpCode(event.target.value.replace(/\D/g,'').slice(0,8))} required /></label>
+      <button className="primary full" type="submit" disabled={otpSubmitting||otpCode.length!==8}>{otpSubmitting?'Verifying...':'Verify & Sign In'}</button>
+      <button className="login-reset-link" type="button" onClick={()=>{setOtpMode(false);setOtpChallengeId('');setOtpCode('');setError('');}}>Back to Sign In</button>
     </>:<>
       {error&&<div className="alert error" role="alert">{error}</div>}
       <label>Administrator email<input type="email" autoComplete="username" value={email} onChange={e=>setEmail(e.target.value)} required /></label>
       <label>Password<div className="login-password-field"><input type={showPassword?'text':'password'} autoComplete="current-password" value={password} onChange={e=>setPassword(e.target.value)} required /><button type="button" className="login-password-toggle" aria-label={showPassword?'Hide password':'Show password'} aria-pressed={showPassword} onClick={()=>setShowPassword(visible=>!visible)}>{showPassword?<EyeOff/>:<Eye/>}</button></div></label>
-      <button className="primary full" type="submit">Sign In</button>
+      <button className="primary full" type="submit" disabled={loginSubmitting}>{loginSubmitting?'Signing in...':'Sign In'}</button>
       <button className="login-reset-link" type="button" onClick={enterResetMode}>Forgot Password?</button>
     </>}
   </form></main><PublicFooter/></>;
@@ -1051,6 +1088,11 @@ function GenericPage({ name }) {
   const [settingsError,setSettingsError]=useState('');
   const [settingsLoading,setSettingsLoading]=useState(true);
   const [settingsSaving,setSettingsSaving]=useState(false);
+  const [loginOtpSettings,setLoginOtpSettings]=useState({enabled:false,relayConfigured:false});
+  const [loginOtpLoading,setLoginOtpLoading]=useState(true);
+  const [loginOtpSaving,setLoginOtpSaving]=useState(false);
+  const [loginOtpError,setLoginOtpError]=useState('');
+  const [loginOtpSuccess,setLoginOtpSuccess]=useState('');
   const [account,setAccount]=useState({email:''});
   const [accountPassword,setAccountPassword]=useState('');
   const [accountPasswordVisible,setAccountPasswordVisible]=useState(false);
@@ -1079,6 +1121,10 @@ function GenericPage({ name }) {
         .then(value=>{if(active)setAccount({email:value.user.email||''});})
         .catch(error=>{if(active)setAccountError(error.message);})
         .finally(()=>{if(active)setAccountLoading(false);});
+      api('/api/settings/login-otp')
+        .then(value=>{if(active)setLoginOtpSettings({enabled:value.enabled===true,relayConfigured:value.relayConfigured===true});})
+        .catch(error=>{if(active)setLoginOtpError(error.message);})
+        .finally(()=>{if(active)setLoginOtpLoading(false);});
       api('/api/settings/gmail')
         .then(value=>{if(active){setGmailSettings({configured:value.configured===true,email:value.email||'',relayUrl:value.relayUrl||''});setGmailRelayUrl(value.relayUrl||'');}})
         .catch(error=>{if(active)setGmailError(error.message);})
@@ -1114,6 +1160,26 @@ function GenericPage({ name }) {
       setSettingsError(error.message);
     } finally {
       setSettingsSaving(false);
+    }
+  };
+  const toggleLoginOtp=async()=>{
+    const enabled=!loginOtpSettings.enabled;
+    if(enabled&&!loginOtpSettings.relayConfigured){
+      setLoginOtpError('Connect and verify the Gmail relay before enabling email OTP.');
+      return;
+    }
+    if(!window.confirm(`${enabled?'Enable':'Disable'} email verification codes for administrator sign-in?`))return;
+    setLoginOtpSaving(true);
+    setLoginOtpError('');
+    setLoginOtpSuccess('');
+    try {
+      const updated=await api('/api/settings/login-otp',{method:'PUT',body:JSON.stringify({enabled})});
+      setLoginOtpSettings(updated);
+      setLoginOtpSuccess(`Email OTP ${updated.enabled?'enabled':'disabled'} for administrator sign-in.`);
+    } catch(error) {
+      setLoginOtpError(error.message);
+    } finally {
+      setLoginOtpSaving(false);
     }
   };
   const saveAccountEmail=async event=>{
@@ -1217,7 +1283,7 @@ function GenericPage({ name }) {
       </form>
     </section>
     <section className="settings-email-card">
-      <div className="settings-email-heading"><div><h3>Password Reset Email</h3><p>Connect Gmail through a secure Google Apps Script relay over HTTPS.</p></div><span className={`settings-email-status ${gmailSettings.configured?'configured':''}`}>{gmailLoading?'Checking...':gmailSettings.configured?`Connected: ${gmailSettings.email}`:'Not connected'}</span></div>
+      <div className="settings-email-heading"><div><h3>Password Reset & Sign-in Email</h3><p>Connect Gmail through a secure Google Apps Script relay over HTTPS.</p></div><span className={`settings-email-status ${gmailSettings.configured?'configured':''}`}>{gmailLoading?'Checking...':gmailSettings.configured?`Connected: ${gmailSettings.email}`:'Not connected'}</span></div>
       {gmailError&&<div className="alert error" role="alert">{gmailError}</div>}
       {gmailSuccess&&<div className="status-result" role="status">{gmailSuccess}</div>}
       <p className="settings-email-help">Deploy the provided Google Apps Script as a Web App (execute as you; access: anyone). In its Script Properties, set GMAIL_RELAY_SECRET to a random 32+ character secret and GMAIL_SENDER_EMAIL to your Gmail address.</p>
@@ -1226,7 +1292,14 @@ function GenericPage({ name }) {
         <label>Shared relay secret<input type="password" autoComplete="new-password" minLength={32} maxLength={128} value={gmailRelaySecret} onChange={event=>setGmailRelaySecret(event.target.value)} placeholder={gmailSettings.configured?'Enter the current/new shared secret':'Paste the Script Properties secret'} required/></label>
         <button className="primary" type="submit" disabled={gmailLoading||gmailSaving}>{gmailSaving?'Verifying and saving...':'Verify & Save Gmail Relay'}</button>
       </form>
-      <p className="settings-email-help">The app sends mail to the relay over HTTPS. The shared secret is encrypted before storage and never returned. Copy the script from <code>backend/google-apps-script.js</code>.</p>
+      <p className="settings-email-help">The app sends password resets and sign-in codes to the relay over HTTPS. The shared secret is encrypted before storage and never returned. Copy the updated script from <code>backend/google-apps-script.js</code> and redeploy it before enabling OTP support.</p>
+    </section>
+    <section className="settings-email-card">
+      <div className="settings-email-heading"><div><h3>Administrator Sign-in OTP</h3><p>Require an 8-digit email code after the administrator password.</p></div><span className={`settings-email-status ${loginOtpSettings.enabled?'configured':''}`}>{loginOtpLoading?'Checking...':loginOtpSettings.enabled?'Enabled':'Disabled'}</span></div>
+      {loginOtpError&&<div className="alert error" role="alert">{loginOtpError}</div>}
+      {loginOtpSuccess&&<div className="status-result" role="status">{loginOtpSuccess}</div>}
+      <p className="settings-email-help">{loginOtpSettings.relayConfigured?'Codes are sent to the administrator login email and expire after 5 minutes.':'Connect and verify the Gmail relay above before enabling OTP.'}</p>
+      <button className={`development-mode-toggle ${loginOtpSettings.enabled?'enabled':''}`} type="button" role="switch" aria-checked={loginOtpSettings.enabled} disabled={loginOtpLoading||loginOtpSaving||(!loginOtpSettings.relayConfigured&&!loginOtpSettings.enabled)} onClick={toggleLoginOtp}>{loginOtpLoading?'Loading...':loginOtpSaving?'Saving...':loginOtpSettings.enabled?'ON':'OFF'}</button>
     </section>
   </>;
   return <><PageHeader title={titles[name]?.[0]||name} subtitle={titles[name]?.[1]}/><section className="panel">

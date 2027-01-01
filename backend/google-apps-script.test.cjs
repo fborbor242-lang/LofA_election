@@ -46,6 +46,7 @@ test('Gmail relay verifies its sender and only accepts a valid secret', () => {
   assert.deepEqual(relay.request({ action: 'verify', secret: relay.secret }), {
     ok: true,
     email: 'admin@gmail.com',
+    supportsOtp: true,
   });
   assert.deepEqual(relay.request({ action: 'verify', secret: 'wrong-secret' }), {
     ok: false,
@@ -77,6 +78,30 @@ test('Gmail relay sends only reset links for the production application', () => 
   assert.equal(relay.sentMessages.length, 1);
 });
 
+test('Gmail relay sends exactly eight-digit login codes', () => {
+  const relay = createRelay();
+
+  assert.deepEqual(relay.request({
+    action: 'send_otp',
+    secret: relay.secret,
+    to: 'admin@example.com',
+    code: '00123456',
+  }), { ok: true });
+  assert.equal(relay.sentMessages.length, 1);
+  assert.equal(relay.sentMessages[0][0], 'admin@example.com');
+  assert.match(relay.sentMessages[0][2], /00123456/);
+
+  for (const code of ['1234567', '123456789', '1234abcd']) {
+    assert.deepEqual(relay.request({
+      action: 'send_otp',
+      secret: relay.secret,
+      to: 'admin@example.com',
+      code,
+    }), { ok: false, error: 'invalid_otp' });
+  }
+  assert.equal(relay.sentMessages.length, 1);
+});
+
 test('Gmail relay reports delivery failures without claiming success', () => {
   const relay = createRelay({ failSend: true });
 
@@ -85,6 +110,12 @@ test('Gmail relay reports delivery failures without claiming success', () => {
     secret: relay.secret,
     to: 'admin@example.com',
     resetUrl: `https://lof-a-election.vercel.app/reset-password?token=${'b'.repeat(64)}`,
+  }), { ok: false, error: 'send_failed' });
+  assert.deepEqual(relay.request({
+    action: 'send_otp',
+    secret: relay.secret,
+    to: 'admin@example.com',
+    code: '00123456',
   }), { ok: false, error: 'send_failed' });
   assert.equal(relay.sentMessages.length, 0);
 });

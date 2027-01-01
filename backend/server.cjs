@@ -9,6 +9,7 @@ const { Pool } = require('pg');
 const http = require('http');
 const { Server } = require('socket.io');
 const crypto = require('crypto');
+const { generateLoginOtp, hashLoginOtp, verifyLoginOtp } = require('./login-otp.cjs');
 const path = require('path');
 const fs = require('fs');
 const multer = require('multer');
@@ -16,7 +17,10 @@ const { normalizeUnusedElectionId } = require('./election-id-migration.cjs');
 const APPLICATION_DATA_RESET_ACTION = 'One-time application-data reset completed; administrator accounts and position definitions were preserved.';
 
 const resetTokens = new Map();
+const loginOtpChallenges = new Map();
 const passwordResetLifetimeMs = 30 * 60 * 1000;
+const loginOtpLifetimeMs = 5 * 60 * 1000;
+const loginOtpMaxAttempts = 5;
 const settingsEncryptionSecret = process.env.SETTINGS_ENCRYPTION_KEY || process.env.JWT_SECRET || '';
 const settingsEncryptionKey = settingsEncryptionSecret &&
   !['development-only-change-this-secret', 'replace-with-a-long-random-secret'].includes(settingsEncryptionSecret)
@@ -65,7 +69,7 @@ function parseGmailRelayUrl(value) {
 }
 
 async function callGmailRelay(url, secret, payload) {
-  if (process.env.NODE_ENV === 'test') return { ok: true, email: 'admin@gmail.com' };
+  if (process.env.NODE_ENV === 'test') return { ok: true, email: 'admin@gmail.com', supportsOtp: true };
   const relayUrl = parseGmailRelayUrl(url);
   if (!relayUrl) throw new Error('Configured Gmail relay URL is invalid.');
   const controller = new AbortController();
@@ -97,6 +101,18 @@ async function sendPasswordResetEmail(to, resetUrl) {
       action: 'send',
       to,
       resetUrl,
+    }
+  );
+}
+
+async function sendLoginOtpEmail(to, code) {
+  await callGmailRelay(
+    state.settings.gmailRelayUrl,
+    decryptSettingsSecret(state.settings.gmailRelaySecretEncrypted),
+    {
+      action: 'send_otp',
+      to,
+      code,
     }
   );
 }
@@ -304,6 +320,20 @@ const identityMatchesMember = (body, member) =>
   String(member.email || '').trim().toLowerCase() === String(body.email || '').trim().toLowerCase() &&
   String(member.dateOfBirth || '').slice(0, 10) === String(body.dateOfBirth || '').slice(0, 10);
 const identityVerifyLimiter = rateLimit({ windowMs: 15 * 60 * 1000, limit: 10, standardHeaders: true, legacyHeaders: false });
+const adminLoginLimiter = rateLimit({
+  windowMs: 15 * 60 * 1000,
+  limit: 10,
+  standardHeaders: true,
+  legacyHeaders: false,
+  message: { error: 'Too many sign-in attempts. Please try again later.' },
+});
+const loginOtpVerifyLimiter = rateLimit({
+  windowMs: 15 * 60 * 1000,
+  limit: 30,
+  standardHeaders: true,
+  legacyHeaders: false,
+  message: { error: 'Too many verification attempts. Please try again later.' },
+});
 const passwordResetRequestLimiter = rateLimit({
   windowMs: 15 * 60 * 1000,
   limit: 5,
@@ -353,7 +383,7 @@ const state = {
   audit: [{ id: 1, time: now(), action: 'System initialized', actor: 'System', type: 'success' }],
   contactMessages: [],
   contactMessageSequence: 1,
-  settings: { developmentMode: false },
+  settings: { developmentMode: false, loginOtpEnabled: false },
   notifications: [
     { id: 1, role: 'admin', title: 'Candidate application review', message: 'Review pending candidate nominations.', read: false, time: now() },
   ],
@@ -498,6 +528,19 @@ async function initPostgres() {
         if (record?.expiresAt > Date.now() && Number.isSafeInteger(record.userId)) resetTokens.set(tokenHash, record);
       }
     }
+    if (snapshot.loginOtpChallenges) {
+      for (const [challengeId, record] of Object.entries(snapshot.loginOtpChallenges)) {
+        if (
+          /^[a-f0-9]{64}$/.test(challengeId) &&
+          record?.expiresAt > Date.now() &&
+          Number.isSafeInteger(record.userId) &&
+          /^[a-f0-9]{64}$/.test(record.codeHash) &&
+          Number.isSafeInteger(record.attempts) &&
+          record.attempts >= 0 &&
+          record.attempts < loginOtpMaxAttempts
+        ) loginOtpChallenges.set(challengeId, record);
+      }
+    }
     if (snapshot.notifications) state.notifications = snapshot.notifications;
     if (snapshot.schedules) {
       const oldScheduleShape = snapshot.schedules.registration || snapshot.schedules.candidate || snapshot.schedules.election;
@@ -577,6 +620,7 @@ async function persistState({ throwOnError = false } = {}) {
     contactMessageSequence: state.contactMessageSequence,
     settings: state.settings,
     passwordResetTokens: Object.fromEntries(resetTokens),
+    loginOtpChallenges: Object.fromEntries(loginOtpChallenges),
     notifications: state.notifications,
     schedules: state.schedules,
     workflowDataVersion: state.workflowDataVersion,
@@ -973,14 +1017,102 @@ app.post('/api/public/voting/submit', publicToken('public-vote'), (req, res) => 
   res.status(201).json({ receipt, message: 'Your ballot was submitted successfully.' });
 });
 
-app.post('/api/auth/login', async (req, res) => {
-  const { email, password } = req.body;
-  const login = String(email || '').toLowerCase();
-  const user = state.users.find(u => String(u.email || '').toLowerCase() === login);
-  if (!user || !['admin', 'superadmin'].includes(user.role) || !await bcrypt.compare(password || '', user.password)) return res.status(401).json({ error: 'Invalid administrator email or password' });
+function issueAdminSession(user, res) {
   const token = jwt.sign({ id: user.id, name: user.name, email: user.email, role: user.role, memberId: user.memberId || null, membershipId: user.membershipId || null }, JWT_SECRET, { expiresIn: '8h' });
   res.cookie('lofa_session', token, { httpOnly: true, sameSite: 'lax', secure: process.env.NODE_ENV === 'production', maxAge: 8 * 60 * 60 * 1000 });
   res.json({ token, user: { id: user.id, name: user.name, email: user.email, role: user.role } });
+}
+
+app.post('/api/auth/login', adminLoginLimiter, async (req, res) => {
+  const { email, password } = req.body;
+  const login = String(email || '').trim().toLowerCase();
+  const user = state.users.find(u => String(u.email || '').toLowerCase() === login);
+  if (!user || !['admin', 'superadmin'].includes(user.role) || !await bcrypt.compare(password || '', user.password)) return res.status(401).json({ error: 'Invalid administrator email or password' });
+  if (!state.settings.loginOtpEnabled) return issueAdminSession(user, res);
+  if (!state.settings.gmailRelayEmail || !state.settings.gmailRelaySecretEncrypted || !state.settings.gmailRelayUrl) {
+    return res.status(503).json({ error: 'Email verification is enabled, but the Gmail relay is not connected.' });
+  }
+
+  const previousChallenges = new Map(loginOtpChallenges);
+  const challengeId = crypto.randomBytes(32).toString('hex');
+  const code = generateLoginOtp();
+  for (const [storedId, challenge] of loginOtpChallenges) {
+    if (challenge.expiresAt <= Date.now() || challenge.userId === user.id) loginOtpChallenges.delete(storedId);
+  }
+  loginOtpChallenges.set(challengeId, {
+    userId: user.id,
+    codeHash: hashLoginOtp(challengeId, code, JWT_SECRET),
+    expiresAt: Date.now() + loginOtpLifetimeMs,
+    attempts: 0,
+  });
+  try {
+    await persistState({ throwOnError: true });
+  } catch {
+    loginOtpChallenges.clear();
+    for (const [storedId, challenge] of previousChallenges) loginOtpChallenges.set(storedId, challenge);
+    return res.status(500).json({ error: 'Could not prepare the sign-in verification code. Please try again.' });
+  }
+  try {
+    await sendLoginOtpEmail(user.email, code);
+  } catch (error) {
+    loginOtpChallenges.clear();
+    for (const [storedId, challenge] of previousChallenges) loginOtpChallenges.set(storedId, challenge);
+    try {
+      await persistState({ throwOnError: true });
+    } catch (persistError) {
+      console.error('Could not remove an unsent login verification code:', persistError.message);
+    }
+    console.error('Could not deliver a login verification code:', error.code || error.name);
+    return res.status(503).json({ error: 'Could not send the sign-in verification code. Please try again later.' });
+  }
+  res.json({
+    requiresOtp: true,
+    challengeId,
+    message: 'An 8-digit verification code was sent to your administrator email address.',
+  });
+});
+
+app.post('/api/auth/login/verify-otp', loginOtpVerifyLimiter, async (req, res) => {
+  const challengeId = String(req.body.challengeId || '');
+  const code = String(req.body.code || '');
+  if (!/^[a-f0-9]{64}$/.test(challengeId) || !/^\d{8}$/.test(code)) {
+    return res.status(400).json({ error: 'Enter the 8-digit verification code from your email.' });
+  }
+  const challenge = loginOtpChallenges.get(challengeId);
+  if (!challenge || challenge.expiresAt <= Date.now() || challenge.attempts >= loginOtpMaxAttempts) {
+    if (challenge) {
+      loginOtpChallenges.delete(challengeId);
+      await persistState();
+    }
+    return res.status(401).json({ error: 'The verification code is invalid or expired. Sign in again to request a new code.' });
+  }
+  const validCode = verifyLoginOtp(challengeId, code, challenge.codeHash, JWT_SECRET);
+  if (!validCode) {
+    challenge.attempts += 1;
+    if (challenge.attempts >= loginOtpMaxAttempts) loginOtpChallenges.delete(challengeId);
+    try {
+      await persistState({ throwOnError: true });
+    } catch {
+      return res.status(500).json({ error: 'Could not record the verification attempt. Please try again.' });
+    }
+    return res.status(401).json({ error: 'The verification code is invalid or expired. Sign in again to request a new code.' });
+  }
+
+  const user = state.users.find(candidate => candidate.id === challenge.userId && ['admin', 'superadmin'].includes(candidate.role));
+  loginOtpChallenges.delete(challengeId);
+  for (const [storedId, pendingChallenge] of loginOtpChallenges) {
+    if (pendingChallenge.userId === challenge.userId) loginOtpChallenges.delete(storedId);
+  }
+  if (!user) {
+    await persistState();
+    return res.status(401).json({ error: 'Administrator account not found. Please sign in again.' });
+  }
+  try {
+    await persistState({ throwOnError: true });
+  } catch {
+    return res.status(500).json({ error: 'Could not complete sign-in. Please try again.' });
+  }
+  issueAdminSession(user, res);
 });
 app.get('/api/auth/me', auth(), (req, res) => {
   res.json({ user: req.user });
@@ -1048,6 +1180,10 @@ app.post('/api/auth/password-reset', async (req, res) => {
   if (!user) return res.status(404).json({ error: 'Account not found.' });
   const previousPassword = user.password;
   const previousAuditLength = state.audit.length;
+  const previousLoginOtpChallenges = new Map([...loginOtpChallenges].filter(([, challenge]) => challenge.userId === user.id));
+  for (const [challengeId, challenge] of loginOtpChallenges) {
+    if (challenge.userId === user.id) loginOtpChallenges.delete(challengeId);
+  }
   user.password = await bcrypt.hash(String(req.body.password), 10);
   resetTokens.delete(tokenHash);
   audit('Password reset completed', user.name, 'security');
@@ -1056,6 +1192,7 @@ app.post('/api/auth/password-reset', async (req, res) => {
   } catch {
     user.password = previousPassword;
     resetTokens.set(tokenHash, record);
+    for (const [challengeId, challenge] of previousLoginOtpChallenges) loginOtpChallenges.set(challengeId, challenge);
     state.audit.length = previousAuditLength;
     return res.status(500).json({ error: 'Could not save the new password. Please try again.' });
   }
@@ -1716,10 +1853,16 @@ app.put('/api/settings/account', auth(['admin', 'superadmin']), async (req, res)
   const previousResetTokens = emailChanged
     ? new Map([...resetTokens].filter(([, record]) => record.userId === user.id))
     : null;
+  const previousLoginOtpChallenges = emailChanged
+    ? new Map([...loginOtpChallenges].filter(([, challenge]) => challenge.userId === user.id))
+    : null;
   user.email = email;
   if (emailChanged) {
     for (const [tokenHash, record] of resetTokens) {
       if (record.userId === user.id) resetTokens.delete(tokenHash);
+    }
+    for (const [challengeId, challenge] of loginOtpChallenges) {
+      if (challenge.userId === user.id) loginOtpChallenges.delete(challengeId);
     }
   }
   audit('Administrator login email updated', user.name, 'security');
@@ -1730,6 +1873,9 @@ app.put('/api/settings/account', auth(['admin', 'superadmin']), async (req, res)
     state.audit.length = previousAuditLength;
     if (previousResetTokens) {
       for (const [tokenHash, record] of previousResetTokens) resetTokens.set(tokenHash, record);
+    }
+    if (previousLoginOtpChallenges) {
+      for (const [challengeId, challenge] of previousLoginOtpChallenges) loginOtpChallenges.set(challengeId, challenge);
     }
     return res.status(500).json({ error: 'Could not save the administrator email. Please try again.' });
   }
@@ -1760,6 +1906,56 @@ app.put('/api/settings', auth(['admin', 'superadmin']), async (req, res) => {
     }
   }
   res.json({ developmentMode: state.settings.developmentMode });
+});
+app.get('/api/settings/login-otp', auth(['admin', 'superadmin']), (_req, res) => {
+  res.json({
+    enabled: state.settings.loginOtpEnabled === true,
+    relayConfigured: Boolean(state.settings.gmailRelayEmail && state.settings.gmailRelaySecretEncrypted && state.settings.gmailRelayUrl),
+  });
+});
+app.put('/api/settings/login-otp', auth(['admin', 'superadmin']), async (req, res) => {
+  if (typeof req.body.enabled !== 'boolean') {
+    return res.status(400).json({ error: 'Email OTP must be enabled or disabled with a boolean value.' });
+  }
+  const enabled = req.body.enabled;
+  const relayConfigured = Boolean(state.settings.gmailRelayEmail && state.settings.gmailRelaySecretEncrypted && state.settings.gmailRelayUrl);
+  if (enabled && !relayConfigured) {
+    return res.status(409).json({ error: 'Connect and verify the Gmail relay before enabling email OTP.' });
+  }
+  if (enabled) {
+    let relay;
+    try {
+      relay = await callGmailRelay(
+        state.settings.gmailRelayUrl,
+        decryptSettingsSecret(state.settings.gmailRelaySecretEncrypted),
+        { action: 'verify' }
+      );
+    } catch (error) {
+      console.error('Could not verify OTP support in the Gmail relay:', error.code || error.name);
+      return res.status(503).json({ error: 'Could not verify the Gmail relay. Please try again later.' });
+    }
+    if (relay.supportsOtp !== true) {
+      return res.status(409).json({ error: 'Update and redeploy the Gmail Apps Script before enabling email OTP.' });
+    }
+  }
+  if (enabled !== (state.settings.loginOtpEnabled === true)) {
+    const previousSettings = state.settings;
+    const previousAuditLength = state.audit.length;
+    const previousChallenges = new Map(loginOtpChallenges);
+    state.settings = { ...state.settings, loginOtpEnabled: enabled };
+    loginOtpChallenges.clear();
+    audit(`Administrator email OTP ${enabled ? 'enabled' : 'disabled'}`, 'Administrator', 'security');
+    try {
+      await persistState({ throwOnError: true });
+    } catch {
+      state.settings = previousSettings;
+      state.audit.length = previousAuditLength;
+      loginOtpChallenges.clear();
+      for (const [challengeId, challenge] of previousChallenges) loginOtpChallenges.set(challengeId, challenge);
+      return res.status(500).json({ error: 'Could not save the email OTP setting. Please try again.' });
+    }
+  }
+  res.json({ enabled: state.settings.loginOtpEnabled === true, relayConfigured });
 });
 app.get('/api/settings/gmail', auth(['admin', 'superadmin']), (_req, res) => {
   res.json({

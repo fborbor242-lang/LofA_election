@@ -1,6 +1,21 @@
 const test = require('node:test');
 const assert = require('node:assert/strict');
 const { spawn } = require('node:child_process');
+const { generateLoginOtp, hashLoginOtp, verifyLoginOtp } = require('./login-otp.cjs');
+
+test('login OTP codes are eight digits and validated with a keyed hash', () => {
+  for (let index = 0; index < 100; index += 1) {
+    assert.match(generateLoginOtp(), /^\d{8}$/);
+  }
+  const challengeId = 'a'.repeat(64);
+  const secret = 'test-secret';
+  const code = '00123456';
+  const hash = hashLoginOtp(challengeId, code, secret);
+  assert.equal(verifyLoginOtp(challengeId, code, hash, secret), true);
+  assert.equal(verifyLoginOtp(challengeId, '00123457', hash, secret), false);
+  assert.equal(verifyLoginOtp(challengeId, code, hash, 'different-secret'), false);
+  assert.equal(verifyLoginOtp(challengeId, '1234567', hash, secret), false);
+});
 
 function waitForServer(port, process, timeout = 60000) {
   const started = Date.now();
@@ -123,6 +138,15 @@ test('health and public candidates endpoints work', async t => {
     email: '',
     relayUrl: '',
   });
+  assert.deepEqual(await request('/api/settings/login-otp', { token: loginBody.token }).then(response => response.json()), {
+    enabled: false,
+    relayConfigured: false,
+  });
+  assert.equal((await request('/api/settings/login-otp', {
+    method: 'PUT',
+    token: loginBody.token,
+    body: { enabled: true },
+  })).status, 409);
   assert.equal((await request('/api/settings/gmail', { method: 'PUT', body: {} })).status, 401);
   assert.equal((await request('/api/settings/gmail', {
     method: 'PUT',
@@ -188,6 +212,26 @@ test('health and public candidates endpoints work', async t => {
     method: 'POST',
     body: { email: 'personal@example.com', password: 'Admin@123' },
   })).status, 200);
+  const enableLoginOtp = await request('/api/settings/login-otp', {
+    method: 'PUT',
+    token: accountUpdateBody.token,
+    body: { enabled: true },
+  });
+  assert.equal(enableLoginOtp.status, 200);
+  assert.deepEqual(await enableLoginOtp.json(), { enabled: true, relayConfigured: true });
+  const otpLogin = await request('/api/auth/login', {
+    method: 'POST',
+    body: { email: 'personal@example.com', password: 'Admin@123' },
+  });
+  assert.equal(otpLogin.status, 200);
+  const otpLoginBody = await otpLogin.json();
+  assert.equal(otpLoginBody.requiresOtp, true);
+  assert.match(otpLoginBody.challengeId, /^[a-f0-9]{64}$/);
+  assert.equal(otpLoginBody.token, undefined);
+  assert.equal((await request('/api/auth/login/verify-otp', {
+    method: 'POST',
+    body: { challengeId: otpLoginBody.challengeId, code: '1234567' },
+  })).status, 400);
   assert.deepEqual(await request('/api/settings', { token: loginBody.token }).then(response => response.json()), { developmentMode: false });
   assert.equal((await request('/api/auth/password-reset', {
     method: 'POST',

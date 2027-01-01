@@ -13,14 +13,30 @@ function doPost(event) {
   }
 
   const senderEmail = properties.getProperty('GMAIL_SENDER_EMAIL') || '';
-  if (request.action === 'verify') return output({ ok: true, email: senderEmail });
-  if (request.action !== 'send') return output({ ok: false, error: 'invalid_action' });
+  if (request.action === 'verify') return output({ ok: true, email: senderEmail, supportsOtp: true });
+  if (request.action !== 'send' && request.action !== 'send_otp') return output({ ok: false, error: 'invalid_action' });
 
   const recipient = String(request.to || '');
-  const resetUrl = String(request.resetUrl || '');
   if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(recipient)) {
     return output({ ok: false, error: 'invalid_recipient' });
   }
+  if (request.action === 'send_otp') {
+    const code = String(request.code || '');
+    if (!/^\d{8}$/.test(code)) return output({ ok: false, error: 'invalid_otp' });
+    try {
+      GmailApp.sendEmail(
+        recipient,
+        'Your Lofa administrator sign-in code',
+        `Your 8-digit sign-in verification code is: ${code}\n\nIt expires in 5 minutes. If you did not attempt to sign in, you can ignore this email.`,
+        { name: 'Lofa Students Association Elections' }
+      );
+    } catch {
+      return output({ ok: false, error: 'send_failed' });
+    }
+    return output({ ok: true });
+  }
+
+  const resetUrl = String(request.resetUrl || '');
   if (!/^https:\/\/lof-a-election\.vercel\.app\/reset-password\?token=[a-f0-9]{64}$/.test(resetUrl)) {
     return output({ ok: false, error: 'invalid_reset_link' });
   }
