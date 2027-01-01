@@ -788,7 +788,7 @@ function Elections() {
     const expanded=scheduleExpanded.preparationVoting===true;
     const contentId='schedule-form-preparationVoting';
     return <section className="panel schedule-card" ref={element=>{scheduleCardRefs.current.preparationVoting=element;}}>
-      <div className="schedule-card-header"><div><h3>D. Election Preparation and Voting</h3><p>Set both periods for the same election; preparation must precede voting.</p></div><button type="button" className="schedule-expand-icon" aria-label={`${expanded?'Collapse':'Expand'} election preparation and voting`} aria-expanded={expanded} aria-controls={contentId} onClick={()=>toggleScheduleForm('preparationVoting')}>{expanded?'-':'+'}</button></div>
+      <div className="schedule-card-header"><div><h3>Election Preparation and Voting Schedule Table</h3><p>Preparation and voting records linked to their election</p></div><button type="button" className="schedule-expand-icon" aria-label={`${expanded?'Collapse':'Expand'} election preparation and voting`} aria-expanded={expanded} aria-controls={contentId} onClick={()=>toggleScheduleForm('preparationVoting')}>{expanded?'-':'+'}</button></div>
       <div id={contentId} hidden={!expanded}>
         {feedback&&<div className={feedback.error?'alert error':'status-result'} role={feedback.error?'alert':'status'}>{feedback.error||feedback.message}</div>}
         <div className="form-grid schedule-grid"><label className="span-2">Select Election<select required value={electionId} onChange={event=>selectScheduleElection('preparationVoting',event.target.value)}><option value="">Select an election</option>{rows.map(election=><option key={election.id} value={election.id}>{safeText(election.name)} · ID {election.id}</option>)}</select></label></div>
@@ -843,7 +843,7 @@ function Elections() {
         actions:<div className="schedule-action-pair">{scheduleActions('preparation',election.id,preparation)}{scheduleActions('voting',election.id,voting)}</div>,
       }];
     });
-    return <section className="panel schedule-record"><PageHeader title="Election Preparation and Voting Schedule Table" subtitle="Preparation and voting records linked to their election"/><DataTable columns={['electionName','electionId','preparationOpening','preparationClosing','votingOpening','votingClosing','status','actions']} rows={records} empty="No schedules available."/></section>;
+    return <section className="panel schedule-record"><DataTable columns={['electionName','electionId','preparationOpening','preparationClosing','votingOpening','votingClosing','status','actions']} rows={records} empty="No schedules available."/></section>;
   };
   const completedRows=rows.filter(election=>['Completed','Published','Certified','Under Verification','Closed'].includes(election.status)||election.certified||election.published);
   return <>
