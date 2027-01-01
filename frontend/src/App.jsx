@@ -276,7 +276,7 @@ function Login() {
     </>:otpMode?<>
       <p className="login-help">Enter the 8-digit code sent to {email}. It expires in 5 minutes. To get a new code, go back and sign in again.</p>
       {error&&<div className="alert error" role="alert">{error}</div>}
-      <label>8-digit verification code<input type="text" inputMode="numeric" autoComplete="one-time-code" pattern="[0-9]{8}" maxLength={8} value={otpCode} onChange={event=>setOtpCode(event.target.value.replace(/\D/g,'').slice(0,8))} required /></label>
+      <label>8-digit verification code<input type="password" inputMode="numeric" autoComplete="one-time-code" pattern="[0-9]{8}" maxLength={8} value={otpCode} onChange={event=>setOtpCode(event.target.value.replace(/\D/g,'').slice(0,8))} required /></label>
       <button className="primary full" type="submit" disabled={otpSubmitting||otpCode.length!==8}>{otpSubmitting?'Verifying...':'Verify & Sign In'}</button>
       <button className="login-reset-link" type="button" onClick={()=>{setOtpMode(false);setOtpChallengeId('');setOtpCode('');setError('');}}>Back to Sign In</button>
     </>:<>
