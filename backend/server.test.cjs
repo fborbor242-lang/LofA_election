@@ -776,6 +776,19 @@ test('health and public candidates endpoints work', async t => {
     },
   });
   assert.equal(dateOnlyRegistration.status, 200);
+  const reversedRegistration = await request('/api/election-schedules/registration', {
+    method: 'PUT',
+    token: loginBody.token,
+    body: {
+      electionId: scopedElection.id,
+      openDate: offsetDate(1),
+      openTime: '18:59',
+      closeDate: offsetDate(1),
+      closeTime: '18:03',
+      timezone: 'Africa/Kigali',
+    },
+  });
+  assert.equal(reversedRegistration.status, 400);
   const scopedSchedule = await request('/api/election-schedules/registration', {
     method: 'PUT',
     token: loginBody.token,

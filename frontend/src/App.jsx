@@ -530,11 +530,21 @@ function Elections() {
     setScheduleFeedback(current=>({...current,[feedbackKey]:null}));
   };
   const hasScheduleDates=schedule=>Boolean(schedule?.openDate&&schedule?.closeDate);
+  const hasValidScheduleRange=schedule=>{
+    if(!hasScheduleDates(schedule))return false;
+    const opening=`${schedule.openDate}T${schedule.openTime||'00:00'}`;
+    const closing=`${schedule.closeDate}T${schedule.closeTime||'23:59'}`;
+    return opening<closing;
+  };
   const saveSchedule=async stage=>{
     const electionId=selectedElectionId(stage);
     if(!electionId)return;
     if(!hasScheduleDates(scheduleForms[stage])){
       setScheduleFeedback(current=>({...current,[stage]:{error:'Enter opening and closing dates before saving.'}}));
+      return;
+    }
+    if(!hasValidScheduleRange(scheduleForms[stage])){
+      setScheduleFeedback(current=>({...current,[stage]:{error:'Closing date and time must be later than the opening date and time.'}}));
       return;
     }
     setScheduleSaving(current=>({...current,[stage]:true}));
@@ -561,6 +571,10 @@ function Elections() {
     if(!electionId)return;
     if(!hasScheduleDates(scheduleForms.preparation)||!hasScheduleDates(scheduleForms.voting)){
       setScheduleFeedback(current=>({...current,preparationVoting:{error:'Enter opening and closing dates for both periods before saving.'}}));
+      return;
+    }
+    if(!hasValidScheduleRange(scheduleForms.preparation)||!hasValidScheduleRange(scheduleForms.voting)){
+      setScheduleFeedback(current=>({...current,preparationVoting:{error:'Each closing date and time must be later than its opening date and time.'}}));
       return;
     }
     setScheduleSaving(current=>({...current,preparationVoting:true}));
@@ -718,9 +732,15 @@ function Elections() {
       alert(error.message);
     }
   };
-  const hasSavedSchedule=stage=>Boolean(
-    hasScheduleDates(scheduleForms[stage])&&scheduleForms[stage]?.openTime&&scheduleForms[stage]?.closeTime,
-  );
+  const hasSavedSchedule=stage=>{
+    const current=scheduleForms[stage];
+    const saved=schedules[selectedElectionId(stage)]?.[stage];
+    const fields=['openDate','openTime','closeDate','closeTime'];
+    return Boolean(
+      hasValidScheduleRange(saved)&&saved.openTime&&saved.closeTime&&
+      fields.every(field=>current?.[field]===saved[field]),
+    );
+  };
   const scheduleCard=(stage,title)=>{
     const current=scheduleForms[stage]||{};
     const feedback=scheduleFeedback[stage];
