@@ -98,6 +98,20 @@ test('health and public candidates endpoints work', async t => {
     },
     body: body instanceof FormData ? body : body ? JSON.stringify(body) : undefined,
   });
+  assert.equal((await request('/api/settings/account')).status, 401);
+  const accountBeforeUpdate = await request('/api/settings/account', { token: loginBody.token });
+  assert.equal(accountBeforeUpdate.status, 200);
+  assert.equal((await accountBeforeUpdate.json()).user.email, 'admin@lofa.org');
+  assert.equal((await request('/api/settings/account', {
+    method: 'PUT',
+    token: loginBody.token,
+    body: { email: 'personal@example.com', currentPassword: 'wrong-password' },
+  })).status, 401);
+  assert.equal((await request('/api/settings/account', {
+    method: 'PUT',
+    token: loginBody.token,
+    body: { email: 'not-an-email', currentPassword: 'Admin@123' },
+  })).status, 400);
   assert.equal((await request('/api/settings')).status, 401);
   const defaultSettings = await request('/api/settings', { token: loginBody.token });
   assert.equal(defaultSettings.status, 200);
@@ -156,6 +170,24 @@ test('health and public candidates endpoints work', async t => {
   });
   assert.equal(unknownAccountResetRequest.status, 200);
   assert.deepEqual(await unknownAccountResetRequest.json(), genericResetResponse);
+  const accountUpdate = await request('/api/settings/account', {
+    method: 'PUT',
+    token: loginBody.token,
+    body: { email: 'personal@example.com', currentPassword: 'Admin@123' },
+  });
+  assert.equal(accountUpdate.status, 200);
+  const accountUpdateBody = await accountUpdate.json();
+  assert.equal(accountUpdateBody.user.email, 'personal@example.com');
+  assert.ok(accountUpdateBody.token);
+  assert.equal((await request('/api/settings/account', { token: accountUpdateBody.token }).then(response => response.json())).user.email, 'personal@example.com');
+  assert.equal((await request('/api/auth/login', {
+    method: 'POST',
+    body: { email: 'admin@lofa.org', password: 'Admin@123' },
+  })).status, 401);
+  assert.equal((await request('/api/auth/login', {
+    method: 'POST',
+    body: { email: 'personal@example.com', password: 'Admin@123' },
+  })).status, 200);
   assert.deepEqual(await request('/api/settings', { token: loginBody.token }).then(response => response.json()), { developmentMode: false });
   assert.equal((await request('/api/auth/password-reset', {
     method: 'POST',

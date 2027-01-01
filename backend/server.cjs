@@ -1691,6 +1691,53 @@ app.get('/api/results/final/:electionId', auth(), (req, res) => {
 });
 
 app.get('/api/audit', auth(['admin', 'superadmin']), (_req, res) => res.json(state.audit));
+app.get('/api/settings/account', auth(['admin', 'superadmin']), (req, res) => {
+  const user = state.users.find(candidate => candidate.id === req.user.id && ['admin', 'superadmin'].includes(candidate.role));
+  if (!user) return res.status(404).json({ error: 'Administrator account not found.' });
+  res.json({ user: { id: user.id, name: user.name, email: user.email, role: user.role } });
+});
+app.put('/api/settings/account', auth(['admin', 'superadmin']), async (req, res) => {
+  const user = state.users.find(candidate => candidate.id === req.user.id && ['admin', 'superadmin'].includes(candidate.role));
+  if (!user) return res.status(404).json({ error: 'Administrator account not found.' });
+
+  const currentPassword = String(req.body.currentPassword || '');
+  if (!currentPassword || !await bcrypt.compare(currentPassword, user.password)) {
+    return res.status(401).json({ error: 'Current password is incorrect.' });
+  }
+  const email = String(req.body.email || '').trim().toLowerCase();
+  if (!isValidEmail(email)) return res.status(400).json({ error: 'Enter a valid email address.' });
+  if (state.users.some(candidate => candidate.id !== user.id && String(candidate.email || '').toLowerCase() === email)) {
+    return res.status(409).json({ error: 'That email address is already in use.' });
+  }
+
+  const previousEmail = user.email;
+  const previousAuditLength = state.audit.length;
+  const emailChanged = String(previousEmail || '').toLowerCase() !== email;
+  const previousResetTokens = emailChanged
+    ? new Map([...resetTokens].filter(([, record]) => record.userId === user.id))
+    : null;
+  user.email = email;
+  if (emailChanged) {
+    for (const [tokenHash, record] of resetTokens) {
+      if (record.userId === user.id) resetTokens.delete(tokenHash);
+    }
+  }
+  audit('Administrator login email updated', user.name, 'security');
+  try {
+    await persistState({ throwOnError: true });
+  } catch {
+    user.email = previousEmail;
+    state.audit.length = previousAuditLength;
+    if (previousResetTokens) {
+      for (const [tokenHash, record] of previousResetTokens) resetTokens.set(tokenHash, record);
+    }
+    return res.status(500).json({ error: 'Could not save the administrator email. Please try again.' });
+  }
+
+  const token = jwt.sign({ id: user.id, name: user.name, email: user.email, role: user.role, memberId: user.memberId || null, membershipId: user.membershipId || null }, JWT_SECRET, { expiresIn: '8h' });
+  res.cookie('lofa_session', token, { httpOnly: true, sameSite: 'lax', secure: process.env.NODE_ENV === 'production', maxAge: 8 * 60 * 60 * 1000 });
+  res.json({ token, user: { id: user.id, name: user.name, email: user.email, role: user.role } });
+});
 app.get('/api/settings', auth(['admin', 'superadmin']), (_req, res) => res.json({
   developmentMode: state.settings.developmentMode,
 }));

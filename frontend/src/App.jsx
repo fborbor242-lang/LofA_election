@@ -1051,6 +1051,12 @@ function GenericPage({ name }) {
   const [settingsError,setSettingsError]=useState('');
   const [settingsLoading,setSettingsLoading]=useState(true);
   const [settingsSaving,setSettingsSaving]=useState(false);
+  const [account,setAccount]=useState({email:''});
+  const [accountPassword,setAccountPassword]=useState('');
+  const [accountLoading,setAccountLoading]=useState(true);
+  const [accountSaving,setAccountSaving]=useState(false);
+  const [accountError,setAccountError]=useState('');
+  const [accountSuccess,setAccountSuccess]=useState('');
   const [gmailSettings,setGmailSettings]=useState({configured:false,email:'',relayUrl:''});
   const [gmailRelayUrl,setGmailRelayUrl]=useState('');
   const [gmailRelaySecret,setGmailRelaySecret]=useState('');
@@ -1068,6 +1074,10 @@ function GenericPage({ name }) {
         .then(value=>{if(active){setSettings({...value,developmentMode:value.developmentMode===true});setSettingsError('');}})
         .catch(error=>{if(active)setSettingsError(error.message);})
         .finally(()=>{if(active)setSettingsLoading(false);});
+      api('/api/settings/account')
+        .then(value=>{if(active)setAccount({email:value.user.email||''});})
+        .catch(error=>{if(active)setAccountError(error.message);})
+        .finally(()=>{if(active)setAccountLoading(false);});
       api('/api/settings/gmail')
         .then(value=>{if(active){setGmailSettings({configured:value.configured===true,email:value.email||'',relayUrl:value.relayUrl||''});setGmailRelayUrl(value.relayUrl||'');}})
         .catch(error=>{if(active)setGmailError(error.message);})
@@ -1103,6 +1113,29 @@ function GenericPage({ name }) {
       setSettingsError(error.message);
     } finally {
       setSettingsSaving(false);
+    }
+  };
+  const saveAccountEmail=async event=>{
+    event.preventDefault();
+    setAccountSaving(true);
+    setAccountError('');
+    setAccountSuccess('');
+    try {
+      const updated=await api('/api/settings/account',{
+        method:'PUT',
+        body:JSON.stringify({email:account.email,currentPassword:accountPassword}),
+      },{retryNetworkErrors:false});
+      for(const storage of [localStorage,sessionStorage]){
+        storage.setItem('lofa-token',updated.token);
+        storage.setItem('lofa-user',JSON.stringify(updated.user));
+      }
+      setAccount({email:updated.user.email});
+      setAccountPassword('');
+      setAccountSuccess('Login email updated. Use the new email for future sign-ins and password reset requests.');
+    } catch(error) {
+      setAccountError(error.message);
+    } finally {
+      setAccountSaving(false);
     }
   };
   const saveGmailRelay=async event=>{
@@ -1172,6 +1205,16 @@ function GenericPage({ name }) {
     {settingsError&&<div className="alert error settings-error" role="alert">{settingsError}</div>}
     <div className="settings-grid"><label>Association name<input value="LOFA STUDENTS ASSOCIATION" readOnly/></label><label>Live results visibility<select><option>Committee and public</option><option>Committee only</option></select></label><label>Default position selection<select><option>One candidate per position</option><option>Multiple candidates per position</option></select></label><button className="primary">Save Settings</button></div>
     <section className="development-mode-card"><div className="development-mode-controls"><h3>Development Mode</h3><span className="development-mode-label">{settings.developmentMode?'Enabled':'Disabled'}</span><button className={`development-mode-toggle ${settings.developmentMode?'enabled':''}`} type="button" role="switch" aria-checked={settings.developmentMode} disabled={settingsLoading||settingsSaving} onClick={toggleDevelopmentMode}>{settingsLoading?'Loading...':settingsSaving?'Saving...':settings.developmentMode?'ON':'OFF'}</button></div><p>Allows the administrator to delete test elections regardless of their status during system development and testing.</p><small>Only elections explicitly marked as test elections can bypass published or certified election protections.</small></section>
+    <section className="settings-email-card">
+      <div className="settings-email-heading"><div><h3>Administrator Account</h3><p>Change the email used to sign in and receive password reset links.</p></div></div>
+      {accountError&&<div className="alert error" role="alert">{accountError}</div>}
+      {accountSuccess&&<div className="status-result" role="status">{accountSuccess}</div>}
+      <form className="settings-grid settings-email-form" onSubmit={saveAccountEmail}>
+        <label>Administrator login email<input type="email" autoComplete="email" value={account.email} onChange={event=>setAccount({email:event.target.value})} required disabled={accountLoading||accountSaving}/></label>
+        <label>Current password<input type="password" autoComplete="current-password" value={accountPassword} onChange={event=>setAccountPassword(event.target.value)} required disabled={accountLoading||accountSaving}/></label>
+        <button className="primary" type="submit" disabled={accountLoading||accountSaving}>{accountLoading?'Loading account...':accountSaving?'Saving...':'Save Account Email'}</button>
+      </form>
+    </section>
     <section className="settings-email-card">
       <div className="settings-email-heading"><div><h3>Password Reset Email</h3><p>Connect Gmail through a secure Google Apps Script relay over HTTPS.</p></div><span className={`settings-email-status ${gmailSettings.configured?'configured':''}`}>{gmailLoading?'Checking...':gmailSettings.configured?`Connected: ${gmailSettings.email}`:'Not connected'}</span></div>
       {gmailError&&<div className="alert error" role="alert">{gmailError}</div>}
