@@ -3,7 +3,7 @@ import { io } from 'socket.io-client';
 import {
   LayoutDashboard, Users, UserPlus, BriefcaseBusiness, CalendarDays, Vote,
   Activity, Trophy, FileText, ShieldCheck, Settings, LogOut, Search,
-  Download, Plus, CheckCircle2, Menu, X, Bell, ChevronRight, ChevronLeft, Mail,
+  Download, Plus, Minus, CheckCircle2, Menu, X, Bell, ChevronRight, ChevronLeft, Mail,
   MailOpen, Inbox, Archive, Trash2, MoreVertical, RefreshCw, CheckCheck,
   TrendingUp, UserCheck, Clock3, ReceiptText, Printer, Eye, EyeOff
 } from 'lucide-react';
@@ -767,7 +767,7 @@ function Elections() {
     const expanded=scheduleExpanded[group]===true;
     const contentId=`schedule-form-${group}`;
     return <section className="panel schedule-card" key={stage} ref={element=>{scheduleCardRefs.current[stage]=element;}}>
-      <div className="schedule-card-header"><div><h3>{title}</h3><p>Election activity · {safeText(current.timezone==='Africa/Kigali'?'Rwanda time (Africa/Kigali)':current.timezone||'Rwanda time (Africa/Kigali)')}</p></div><button type="button" className="schedule-expand-icon" aria-label={`${expanded?'Collapse':'Expand'} ${title}`} aria-expanded={expanded} aria-controls={contentId} onClick={()=>toggleScheduleForm(group)}>{expanded?'-':'+'}</button></div>
+      <header className="schedule-card-header"><div><h3>{title}</h3><p>Election activity · {safeText(current.timezone==='Africa/Kigali'?'Rwanda time (Africa/Kigali)':current.timezone||'Rwanda time (Africa/Kigali)')}</p></div><button type="button" className="schedule-expand-icon" aria-label={`${expanded?'Collapse':'Expand'} ${title}`} aria-expanded={expanded} aria-controls={contentId} onClick={()=>toggleScheduleForm(group)}>{expanded?<Minus aria-hidden="true"/>:<Plus aria-hidden="true"/>}</button></header>
       <div id={contentId} hidden={!expanded}>
         {feedback&&<div className={feedback.error?'alert error':'status-result'} role={feedback.error?'alert':'status'}>{feedback.error||feedback.message}</div>}
         <div className="form-grid schedule-grid"><label className="span-2">Select Election<select required value={electionId} onChange={event=>selectScheduleElection(group,event.target.value)}><option value="">Select an election</option>{rows.map(election=><option key={election.id} value={election.id}>{safeText(election.name)} · ID {election.id}</option>)}</select></label><label>Opening date<input required type="date" value={current.openDate||''} disabled={locked} onChange={e=>changeSchedule(stage,'openDate',e.target.value)}/></label><label>Opening time<input required type="time" value={current.openTime||''} disabled={locked} onChange={e=>changeSchedule(stage,'openTime',e.target.value)}/></label><label>Closing date<input required type="date" value={current.closeDate||''} disabled={locked} onChange={e=>changeSchedule(stage,'closeDate',e.target.value)}/></label><label>Closing time<input required type="time" value={current.closeTime||''} disabled={locked} onChange={e=>changeSchedule(stage,'closeTime',e.target.value)}/></label><div className="form-actions"><button type="button" className="primary" onClick={()=>saveSchedule(stage)} disabled={!electionId||scheduleSaving[stage]||locked}>{scheduleSaving[stage]?'Saving...':scheduleEditing[stage]?'Update Schedule':saved?'Schedule Saved':'Save Schedule'}</button></div></div>
@@ -788,7 +788,7 @@ function Elections() {
     const expanded=scheduleExpanded.preparationVoting===true;
     const contentId='schedule-form-preparationVoting';
     return <section className="panel schedule-card" ref={element=>{scheduleCardRefs.current.preparationVoting=element;}}>
-      <div className="schedule-card-header"><div><h3>Election Preparation and Voting Schedule Table</h3><p>Preparation and voting records linked to their election</p></div><button type="button" className="schedule-expand-icon" aria-label={`${expanded?'Collapse':'Expand'} election preparation and voting`} aria-expanded={expanded} aria-controls={contentId} onClick={()=>toggleScheduleForm('preparationVoting')}>{expanded?'-':'+'}</button></div>
+      <header className="schedule-card-header"><div><h3>Election Preparation and Voting Schedule Table</h3><p>Preparation and voting records linked to their election</p></div><button type="button" className="schedule-expand-icon" aria-label={`${expanded?'Collapse':'Expand'} election preparation and voting`} aria-expanded={expanded} aria-controls={contentId} onClick={()=>toggleScheduleForm('preparationVoting')}>{expanded?<Minus aria-hidden="true"/>:<Plus aria-hidden="true"/>}</button></header>
       <div id={contentId} hidden={!expanded}>
         {feedback&&<div className={feedback.error?'alert error':'status-result'} role={feedback.error?'alert':'status'}>{feedback.error||feedback.message}</div>}
         <div className="form-grid schedule-grid"><label className="span-2">Select Election<select required value={electionId} onChange={event=>selectScheduleElection('preparationVoting',event.target.value)}><option value="">Select an election</option>{rows.map(election=><option key={election.id} value={election.id}>{safeText(election.name)} · ID {election.id}</option>)}</select></label></div>

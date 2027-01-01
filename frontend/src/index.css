@@ -134,6 +134,7 @@
 .schedule-card-header p{margin:4px 0 0;font-size:11px;color:#60718d}
 .schedule-expand-icon{font-size:17px}
 .schedule-expand-icon::before{content:none}
+.schedule-expand-icon svg{width:16px;height:16px}
 .schedule-expand-icon:focus-visible{outline:2px solid var(--blue);outline-offset:3px}
 .schedule-card>div[hidden]{display:none}
 .schedule-card .status-result,.schedule-card .alert{margin:10px 0}
