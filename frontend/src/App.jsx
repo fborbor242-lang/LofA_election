@@ -248,11 +248,11 @@ function Dashboard({ setPage }) {
   </>;
 }
 
-function DataTable({ columns, rows, empty = 'No records found' }) {
+function DataTable({ columns, rows, empty = 'No records found', headerAction = null }) {
   const safeRows = Array.isArray(rows) ? rows : [];
   const columnKey=column=>typeof column==='string'?column:column.key;
   const columnLabel=column=>typeof column==='string'?column:column.label;
-  return <div className="table-wrap"><table><thead><tr>{columns.map(column=><th key={columnKey(column)}>{columnLabel(column)}</th>)}</tr></thead><tbody>
+  return <div className="table-wrap"><table><thead><tr>{columns.map(column=><th key={columnKey(column)}>{headerAction&&columnKey(column)==='actions'?<div className="table-header-action"><span>{columnLabel(column)}</span>{headerAction}</div>:columnLabel(column)}</th>)}</tr></thead><tbody>
     {safeRows.length ? safeRows.map((row, i) => <tr key={row?.id || i}>{columns.map(column=><td key={columnKey(column)} data-label={columnLabel(column)}>{row?.[columnKey(column)] ?? '—'}</td>)}</tr>) : <tr><td className="empty" colSpan={columns.length}>{empty}</td></tr>}
   </tbody></table></div>;
 }
@@ -339,9 +339,16 @@ function Members() {
       .then(load).catch(err=>alert(err.message));
   };
   return <>
-    <PageHeader title="Member Registration" subtitle="Register and manage association members" action={<button className="primary" onClick={() => setOpen(true)}><Plus /> Register Member</button>} />
-    <section className="panel"><div className="toolbar"><div className="search-box"><Search /><input value={q} onChange={e => setQ(e.target.value)} onKeyDown={e => e.key === 'Enter' && load()} placeholder="Search name, ID or county" /><button onClick={load}>Search</button></div><button className="secondary"><Download /> Export</button></div>
-      <DataTable columns={['name','membershipId','dateOfBirth','county','institution','status','actions']} rows={rows.map(r=>({
+    <section className="panel member-registration-panel"><div className="toolbar"><div className="search-box"><Search /><input value={q} onChange={e => setQ(e.target.value)} onKeyDown={e => e.key === 'Enter' && load()} placeholder="Search name, ID or county" /><button onClick={load}>Search</button></div><button className="secondary"><Download /> Export</button></div>
+      <DataTable columns={[
+        {key:'name',label:'Name'},
+        {key:'membershipId',label:'Membership ID'},
+        {key:'dateOfBirth',label:'Date of Birth'},
+        {key:'county',label:'County'},
+        {key:'institution',label:'Institution'},
+        {key:'status',label:'Status'},
+        {key:'actions',label:'Actions'},
+      ]} headerAction={<button type="button" className="primary register-member-header-button" onClick={()=>setOpen(true)}><Plus/>Register Member</button>} rows={rows.map(r=>({
         ...r,
         status:<span className={`badge ${statusClass(r.status)}`}>{safeText(r.status)}</span>,
         actions:<div className="row-actions">

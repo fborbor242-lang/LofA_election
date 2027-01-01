@@ -12,6 +12,11 @@
 .badge.deactivated{background:#edf0f5;color:#5d697b}
 .record-table-heading{margin:0 0 14px}
 .election-list-panel thead th{background:var(--header);color:white}
+.member-registration-panel thead th{background:var(--header);color:white}
+.member-registration-panel th:last-child{min-width:220px}
+.member-registration-panel .table-header-action{display:flex;align-items:center;justify-content:space-between;gap:10px}
+.member-registration-panel .register-member-header-button{height:30px;padding:0 10px;white-space:nowrap;flex:none}
+.member-registration-panel .register-member-header-button svg{width:15px;height:15px}
 .row-actions .reject-button{background:#feecec;border-color:#fecaca;color:#b91c1c}
 @media(max-width:700px){
   .schedule-record .table-wrap,.election-record-panel .table-wrap{max-width:none;overflow:visible}
