@@ -167,6 +167,7 @@
   .public-nav nav.public-nav-open>a.public-login{width:100%;min-height:44px;justify-content:center;margin-top:2px}
 }
 .public-page a.primary,.public-home a.primary{text-decoration:none}
+.login-card{border:1px solid var(--blue)}
 .schedule-card-header{grid-template-columns:minmax(0,1fr) 30px;background:var(--header);color:white;border:0;border-radius:6px;padding:12px 14px}
 .schedule-card-header p{margin:4px 0 0;font-size:11px;color:#d8e4f7}
 .schedule-expand-icon{color:white;background:rgba(255,255,255,.1);border-color:rgba(255,255,255,.5)}
