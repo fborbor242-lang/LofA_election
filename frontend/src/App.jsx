@@ -202,7 +202,7 @@ function Login() {
     } catch (err) { setError(err.message); }
   };
   return <><PublicBrand/><main className="login-page public-login-page"><form className="login-card" onSubmit={submit}>
-    <div className="login-logo"><div className="crest large">LSA</div><h1>LOFA STUDENTS ASSOCIATION</h1><p>ONLINE ELECTION MANAGEMENT SYSTEM</p></div>
+    <div className="login-logo"><div className="crest large flag-crest"><img src="/lofa-flag.png" alt="Lofa Students Association flag"/></div><h1>LOFA STUDENTS ASSOCIATION</h1><p>ONLINE ELECTION MANAGEMENT SYSTEM</p></div>
     <h2>Administrator Login</h2>
     {error && <div className="alert error">{error}</div>}
     <label>Administrator email<input type="email" value={email} onChange={e=>setEmail(e.target.value)} required /></label>
@@ -1104,7 +1104,7 @@ function PublicBrand() {
   ];
   const isActive=(href)=>href==='/'?path==='/' || path==='':path.startsWith(href);
   return <header className="public-nav">
-    <a className="public-brand" href="/"><div className="crest">LSA</div><div><strong>LOFA STUDENTS ASSOCIATION</strong><span>ONLINE ELECTION MANAGEMENT SYSTEM</span></div></a>
+    <a className="public-brand" href="/"><div className="crest flag-crest"><img src="/lofa-flag.png" alt="Lofa Students Association flag"/></div><div><strong>LOFA STUDENTS ASSOCIATION</strong><span>ONLINE ELECTION MANAGEMENT SYSTEM</span></div></a>
     <button className="public-menu-button" type="button" aria-label={menuOpen?'Close navigation menu':'Open navigation menu'} aria-expanded={menuOpen} onClick={()=>setMenuOpen(open=>!open)}>{menuOpen?<X/>:<Menu/>}</button>
     <nav aria-label="Public navigation" className={menuOpen?'public-nav-open':''}>
       <a href="/" className={isActive('/')?'active':''} onClick={()=>setMenuOpen(false)}>Home</a>
