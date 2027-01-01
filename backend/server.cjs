@@ -1695,8 +1695,15 @@ app.put('/api/settings/smtp', auth(['admin', 'superadmin']), async (req, res) =>
     if (!settingsEncryptionKey) {
       return res.status(503).json({ error: 'Secure email storage is unavailable. Configure SETTINGS_ENCRYPTION_KEY or a non-default JWT_SECRET.' });
     }
-    console.error('Could not verify Gmail SMTP settings:', error.code || error.name);
-    return res.status(400).json({ error: 'Could not verify Gmail settings. Check the email and 16-character Google App Password.' });
+    console.error('Could not verify Gmail SMTP settings:', {
+      code: error.code || error.name,
+      responseCode: error.responseCode || null,
+      command: error.command || null,
+    });
+    if (error.code === 'EAUTH' || error.responseCode === 535) {
+      return res.status(400).json({ error: 'Gmail rejected the credentials. Confirm the Gmail address and use a fresh 16-character App Password for that same account with 2-Step Verification enabled.' });
+    }
+    return res.status(503).json({ error: 'The server could not connect to Gmail SMTP. The hosting provider may block outbound SMTP; check server logs or use an email provider API.' });
   }
 
   const previousSettings = state.settings;
